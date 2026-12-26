@@ -2,6 +2,8 @@
 
 [Verso](https://github.com/ShaderCompilation/Verso) is an e-reader for jailbroken Kindles: EPUB, PDF, CBZ/CBT, FB2, TXT and Markdown, with crengine for books and FBInk for the screen. This entry is Verso 0.6.8 with [ShaderCompilation/Verso#118](https://github.com/ShaderCompilation/Verso/pull/118), which lets it run without Amazon's powerd, as under Inkwell. Verso's maintainer keeps #118 out of tree, so this build comes from the fork [jellydn/verso-inkwell](https://github.com/jellydn/verso-inkwell), which merges upstream `master` as it moves and lists its changes in `CHANGELOG.md`.
 
+Screenshots of it on a Paperwhite 4 under Inkwell: [jellydn.github.io/verso-inkwell](https://jellydn.github.io/verso-inkwell/).
+
 ## Source
 
 - Commit: [jellydn/verso-inkwell@5bffcc0b](https://github.com/jellydn/verso-inkwell/tree/5bffcc0bf897f050adbd7721b227c70c00ca782c), Verso `master` at b788d6cd plus the four commits of #118:
