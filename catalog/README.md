@@ -2,7 +2,12 @@
 
 The reviewed community app catalog for [Inkwell](../README.md), a Linux userspace for jailbroken Kindle Paperwhite 3 and 4 devices.
 
-The catalog is starting empty. Apps will be added through pull requests after reviewing their source, release assets and compatibility. The beta.7 images have the installer and Apps screen; an official catalog will be configured in Inkwell after the first entries are reviewed.
+The catalog is included by default from beta.8. Open Settings → Apps on a supported device and choose an app to review and install. Apps are added through pull requests after reviewing their source, release assets and compatibility.
+
+| App | Supported devices |
+| --- | --- |
+| [Touchpad USB](touchpad-usb/README.md) | Paperwhite 4 |
+| [Verso](verso/README.md) | Paperwhite 4 |
 
 ## Contributing an app
 
