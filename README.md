@@ -1,4 +1,4 @@
-# Inkwell
+<h1 align="center"><img src="docs/images/inkwell-logo.png" width="480" alt="Inkwell"></h1>
 
 Featured on Hackaday: [It's Alpine Linux, On A Kindle Paperwhite 3](https://hackaday.com/2026/11/06/its-alpine-linux-on-a-kindle-paperwhite-3/) (6 November 2026).
 
