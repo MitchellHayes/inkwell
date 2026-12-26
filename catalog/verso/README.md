@@ -46,7 +46,7 @@ Assets: [pre-release v0.6.8-inkwell-poc3](https://github.com/jellydn/verso-inkwe
 
 ## Tests
 
-Kindle Paperwhite 4, firmware 5.18.1, Inkwell PW4 image built from #40 at 6c49baf with the #52 and #53 installer. The `verso` binary on the Kindle had the same hash as the one in the poc2 zip. The MOBI test ran on a build of the same tree as the poc3 zip, and its `verso` binary has the same hash as the one in this zip.
+Kindle Paperwhite 4, firmware 5.18.1, Inkwell PW4 image built from #40 at 6c49baf with the #52 and #53 installer. The `verso` binary on the Kindle had the same hash as the one in the poc2 zip. The MOBI reading test ran on a `scripts/deploy.sh` build of 3c5e41cd, which has a different binary hash from the zip's; the catalog test below ran this zip's own binary.
 
 - Start from Inkwell home, open a book, page turns, frontlight and touch.
 - Sleep on the power button and after 5 minutes idle (Sleep after), then wake on the button: the book page came back, and Wi-Fi came back with its address (Inkwell's own.log showed `wlan down` and `wlan up` around each suspend).
@@ -56,4 +56,6 @@ Kindle Paperwhite 4, firmware 5.18.1, Inkwell PW4 image built from #40 at 6c49ba
 
 On a computer: the merged `inkwell-apps` read this manifest with `show`, and `install verso --expect` into a scratch root downloaded the zip, checked its SHA-256 and wrote 100 files and the home line. For poc3, `update verso` from the poc2 entry (`0.6.8+pr118.2`) in a scratch root replaced the 100 files with this zip's. On the Kindle, version `0.6.8+pr118` installed into and was removed from a scratch root under `/mnt/us/linux`.
 
-Still to test: install, update and remove into the real `/mnt/us/verso`, and a PW3. A Kindle that already has Verso in `/mnt/us/verso` from a manual install refuses the catalog install (`/mnt/us/verso/LICENSE already exists and is not this app's`); the owner must move that folder away first.
+Catalog install on the PW4, into the real `/mnt/us/verso` (the manual install moved aside): `install verso` from the poc2 entry wrote 100 files and the home line; `update verso` to this entry wrote 100 files with the binary from this zip, kept one home line, and Verso started from that home icon, showed its first-run setup and listed the library, MOBI books included; it exited back to home; `remove verso` took out its files and home line and kept only what the run had written (`data`, `cache`, the log).
+
+Still to test: a PW3. A Kindle that already has Verso in `/mnt/us/verso` from a manual install refuses the catalog install (`/mnt/us/verso/LICENSE already exists and is not this app's`); the owner must move that folder away first.
