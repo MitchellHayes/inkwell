@@ -42,7 +42,7 @@ Assets: [pre-release v0.6.8-inkwell-poc3](https://github.com/jellydn/verso-inkwe
 - Home entry: `Verso|book|sh /mnt/us/verso/verso.sh inkwell`.
 - Runs as root. While open it takes the screen and touch, and gives them back on exit. Under Inkwell it puts the Kindle to sleep itself (writes `mem` to `/sys/power/state`), turns the frontlight off and on through sysfs, and runs Inkwell's `/usr/local/bin/wlan down` before each suspend and `wlan up` after it.
 - Network: over the home screen's Wi-Fi, for what the reader asks for, such as progress sync and dictionary downloads. It turns Wi-Fi off and on only around a sleep.
-- The frontlight table is measured on a PW4. On a PW3 the reader is untested.
+- The frontlight table is measured on a PW4. On a PW3 the reader is untested, so the catalog permits installation on PW4 only in either Inkwell edition.
 
 ## Tests
 
