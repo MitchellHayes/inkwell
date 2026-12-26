@@ -39,3 +39,15 @@ Assets: [release touchpad-usb-3](https://github.com/jellydn/inkwell/releases/tag
 ## Tests
 
 Kindle Paperwhite 4, firmware 5.18.1, Inkwell PW4 image built from #40 at 6c49baf with the #52 and #53 installer.
+
+Done on the Kindle:
+
+- Install from Settings → Apps (version 1), launch from its home icon, and remove from Settings → Apps. Home showed the icon after the install with no restart.
+- With the cable in a Mac: pointer moves, left and right clicks, two-finger scroll, typing and the Keys page's Mac shortcuts reached the Mac.
+- The `usb-hid` at b543c15 (the same file as here): opening Touchpad unloaded `g_ether` and mounted FunctionFS; Back and SIGTERM each put back `g_ether` with the same MAC, `usb0`'s address and `udhcpd`.
+
+On a computer: the merged `inkwell-apps` read this manifest with `show`, and `install touchpad-usb --expect` into a scratch root downloaded both files, checked their hashes and wrote them and the home line.
+
+Version 3 on the Kindle: `install touchpad-usb` of version 2, then `update` to this entry, which wrote both files with the hashes above and kept one home line. Touchpad started from that home icon and unloaded `g_ether`; Back exited it and put back `g_ether`, `usb0`'s address and `udhcpd`. `remove` took out both files and the home line. A home screen that already has a Touchpad icon (the one #40's image builds in) refuses the install, so that line was moved aside for the test and restored after it.
+
+Not tested: the PW3, where `boards pw4` keeps it from installing.
