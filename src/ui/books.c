@@ -1138,13 +1138,17 @@ static int font_get(const char *family) {
  * family's four files into a hidden folder, and moves it into place. */
 static int ebook_font_get(const char *family) {
     static const char script[] =
-        "mkdir -p " READER_FONTS " && cd " READER_FONTS " && rm -rf \".$3\" /tmp/ebook-fonts.zip && mkdir \".$3\" && "
-        "curl -sfL --proto =https --proto-redir =https --max-time 600 -o /tmp/ebook-fonts.zip \"$1\" && "
-        "echo \"$2  /tmp/ebook-fonts.zip\" | sha256sum -c - && "
-        "python3 -c 'import sys, zipfile; z = zipfile.ZipFile(\"/tmp/ebook-fonts.zip\"); "
-        "n = [m for m in z.namelist() if m.startswith(sys.argv[1] + \"-\") and m.endswith(\".ttf\") and \"/\" not in m]; "
-        "assert len(n) == 4; [open(sys.argv[2] + \"/\" + m, \"wb\").write(z.read(m)) for m in n]' \"$4\" \".$3\" && "
-        "[ ! -e \"$3\" ] && mv \".$3\" \"$3\"; s=$?; rm -rf \".$3\" /tmp/ebook-fonts.zip; sync; exit $s";
+        "mkdir -p " READER_FONTS " && cd " READER_FONTS " || exit 1; "
+        "[ ! -e \"$3\" ] && [ ! -L \"$3\" ] || exit 1; "
+        "stage=$(mktemp -d .ebook-fonts.XXXXXX) || exit 1; "
+        "trap 'rm -rf \"$stage\"' EXIT; trap 'exit 1' HUP INT TERM; "
+        "curl -sfL --proto =https --proto-redir =https --max-time 600 -o \"$stage/part.zip\" -- \"$1\" && "
+        "echo \"$2  $stage/part.zip\" | sha256sum -c - && "
+        "python3 -c 'import sys, zipfile, pathlib, os; p=pathlib.Path(sys.argv[2]); z=zipfile.ZipFile(p / \"part.zip\"); "
+        "n=[sys.argv[1]+\"-\"+s+\".ttf\" for s in (\"Regular\",\"Bold\",\"Italic\",\"BoldItalic\")]; "
+        "assert all(z.namelist().count(m)==1 for m in n); "
+        "[(p / m).write_bytes(z.read(m)) for m in n]; z.close(); (p / \"part.zip\").unlink(); "
+        "assert not os.path.lexists(sys.argv[3]); p.rename(sys.argv[3])' \"$4\" \"$stage\" \"$3\" && sync";
     char prefix[80];
     snprintf(prefix, sizeof prefix, "%s", family);
     for (char *c = prefix; *c; c++) if (*c == ' ') *c = '_';
