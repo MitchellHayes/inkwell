@@ -272,7 +272,7 @@ Quill's model runs in `inkllm`, a small program around llama.cpp that Quill talk
 | Wi-Fi | Atheros, `ath6kl_sdio` | Broadcom BCM4343W, `bcmdhd` with Amazon's firmware and NVRAM paths |
 | USB drive | `g_file_storage` | `g_mass_storage` with Amazon's product id |
 
-`src/ui/board.h` holds the frontlight, battery and model differences for the apps, and `src/ui/eink.h` and `src/kio.h` the screen and power button. `boot.sh` reads the Wi-Fi command and the USB product id from the firmware's own `/etc/sysconfig/platform_variables`, so it uses exactly what Amazon's boot uses. It also waits a few seconds for the touch panel, whose driver loads alongside Inkwell's boot on the Paperwhite 4.
+`src/ui/board.h` holds the frontlight, battery and model differences for the apps, and `src/ui/eink.h` and `src/kio.h` the screen and power button. `boot.sh` reads the Wi-Fi command and the USB product id from the firmware's own `/etc/sysconfig/platform_variables`, so it uses exactly what Amazon's boot uses. Older Paperwhite 4 firmware, such as 5.12.4, has no such file, so `boot.sh` and `wlan` fall back to the values that firmware's own scripts use. `boot.sh` also waits a few seconds for the touch panel, whose driver loads alongside Inkwell's boot on the Paperwhite 4.
 
 ## Things learned on the way
 
