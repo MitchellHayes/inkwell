@@ -192,6 +192,16 @@ wifim_START_CMD_wifi= BOARD_ID_PRODUCT= BOARD_STALL=
 # hardcode the same values that 5.18.1 lists there.
 if [ $PW4 = 1 ]; then
     : "${wifim_START_CMD_wifi:=modprobe bcmdhd iface_name=wlan0 firmware_path=/opt/brcm_4343w/wifi/firmware/fw_bcmdhd_sr.bin nvram_path=/opt/brcm_4343w/wifi/nvram/nvram_wfo.txt}"
+    # If stock has already loaded its gadget, retain its actual product ID
+    # (some models may differ from the 5.12.4 Wi-Fi-only device tested).
+    if [ -z "$BOARD_ID_PRODUCT" ]; then
+        product=$(cat /sys/module/g_mass_storage/parameters/idProduct 2>/dev/null)
+        case "$product" in
+            0x*) case "${product#0x}" in ''|*[!0-9a-fA-F]*) ;; *) BOARD_ID_PRODUCT=$product ;; esac ;;
+            ''|*[!0-9]*) ;;
+            *) BOARD_ID_PRODUCT=$product ;;
+        esac
+    fi
     : "${BOARD_ID_PRODUCT:=0x0324}"
 fi
 USB_DRIVE=$(lsmod | awk '$1 == "g_file_storage" || $1 == "g_mass_storage" {print $1; exit}')

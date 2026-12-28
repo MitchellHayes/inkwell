@@ -33,7 +33,7 @@ EOF
 # The splash returns at once; own-init boots whatever image is mounted.
 cat > "$W/bin/chroot" <<EOF
 #!/bin/sh
-case "\$2" in */splash) exit 0 ;; esac
+case "\$2" in */splash) exit "\${SPLASH_RC:-0}" ;; esac
 img=\$(cat "$W/mounted")
 echo "\$img" >> "$W/booted"
 case "\$img" in
@@ -252,5 +252,15 @@ wifi_loads() { rm -f "$W/modprobes"; install; boot; grep '^bcmdhd' "$W/modprobes
 [ "$(wifi_loads)" = "bcmdhd iface_name=wlan0 firmware_path=/opt/brcm_4343w/wifi/firmware/fw_bcmdhd_sr.bin nvram_path=/opt/brcm_4343w/wifi/nvram/nvram_wfo.txt" ] || fail "no platform_variables: wrong Wi-Fi command"
 echo 'wifim_START_CMD_wifi="modprobe bcmdhd from=firmware"' > "$W/pv"
 [ "$(wifi_loads)" = "bcmdhd from=firmware" ] || fail "platform_variables was not used"
+
+# On the stock handback, prefer the running gadget's ID to the fallback.
+rm -f "$W/pv" "$W/modprobes"
+mkdir -p "$W/sys/module/g_mass_storage/parameters"
+echo 0x1234 > "$W/sys/module/g_mass_storage/parameters/idProduct"
+install
+SPLASH_RC=1; export SPLASH_RC
+boot
+unset SPLASH_RC
+grep -q '^g_mass_storage .*idProduct=0x1234' "$W/modprobes" || fail "stock USB product ID was not preserved"
 
 echo "update-boot: ok ($n power cuts)"
