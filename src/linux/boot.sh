@@ -188,6 +188,12 @@ mounted $R/mnt/us || mount -o bind /mnt/base-us $R/mnt/us
 # PW3's kernel has no device tree, and the PW4's names the i.MX6SLL.
 wifim_START_CMD_wifi= BOARD_ID_PRODUCT= BOARD_STALL=
 [ $PW4 = 1 ] && eval "$(grep -E '^(wifim_START_CMD_wifi|BOARD_ID_PRODUCT|BOARD_STALL)=' /etc/sysconfig/platform_variables 2>/dev/null)"
+# Older PW4 firmware (5.12.4, say) has no platform_variables. Its own scripts
+# hardcode the same values that 5.18.1 lists there.
+if [ $PW4 = 1 ]; then
+    : "${wifim_START_CMD_wifi:=modprobe bcmdhd iface_name=wlan0 firmware_path=/opt/brcm_4343w/wifi/firmware/fw_bcmdhd_sr.bin nvram_path=/opt/brcm_4343w/wifi/nvram/nvram_wfo.txt}"
+    : "${BOARD_ID_PRODUCT:=0x0324}"
+fi
 USB_DRIVE=$(lsmod | awk '$1 == "g_file_storage" || $1 == "g_mass_storage" {print $1; exit}')
 echo "board: $([ $PW4 = 1 ] && echo pw4 || echo pw3), usb drive ${USB_DRIVE:-none}"
 usb_drive() {

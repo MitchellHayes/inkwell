@@ -12,7 +12,7 @@ D=$W/base-us/linux
 mkdir -p "$W/bin" "$W/tmp" "$W/own" "$W/proc/bus/input" "$W/sys" "$D"
 echo "B: ABS=3" > "$W/proc/bus/input/devices"
 sed -e "s|/tmp/|$W/tmp/|g" -e "s|/proc/|$W/proc/|g" -e "s|/sys/|$W/sys/|g" \
-    -e "s|/mnt/base-us|$W/base-us|g" -e "s|/mnt/own|$W/own|g" \
+    -e "s|/etc/sysconfig/platform_variables|$W/pv|g" -e "s|/mnt/base-us|$W/base-us|g" -e "s|/mnt/own|$W/own|g" \
     "$ROOT/src/linux/boot.sh" > "$W/boot.sh"
 
 cat > "$W/bin/mount" <<EOF
@@ -74,6 +74,7 @@ REAL_PATH=$PATH; export REAL_PATH
 for c in mntroot e2fsck losetup lsmod rmmod modprobe stop killall iptables reboot poweroff sleep; do
     printf '#!/bin/sh\n:\n' > "$W/bin/$c"
 done
+printf '#!/bin/sh\necho "$*" >> "%s/modprobes"\n' "$W" > "$W/bin/modprobe"
 chmod +x "$W"/bin/*
 PATH="$W/bin:$PATH"; export PATH
 
@@ -242,5 +243,14 @@ while :; do
     n=$((n + 1))
 done
 [ "$n" -gt 10 ] || fail "only $n steps were cut"
+
+# The PW4's Wi-Fi command comes from platform_variables, or from boot.sh's own
+# copy on older firmware that has no such file.
+mkdir -p "$W/proc/device-tree"
+printf 'fsl,imx6sll\0' > "$W/proc/device-tree/compatible"
+wifi_loads() { rm -f "$W/modprobes"; install; boot; grep '^bcmdhd' "$W/modprobes" || echo none; }
+[ "$(wifi_loads)" = "bcmdhd iface_name=wlan0 firmware_path=/opt/brcm_4343w/wifi/firmware/fw_bcmdhd_sr.bin nvram_path=/opt/brcm_4343w/wifi/nvram/nvram_wfo.txt" ] || fail "no platform_variables: wrong Wi-Fi command"
+echo 'wifim_START_CMD_wifi="modprobe bcmdhd from=firmware"' > "$W/pv"
+[ "$(wifi_loads)" = "bcmdhd from=firmware" ] || fail "platform_variables was not used"
 
 echo "update-boot: ok ($n power cuts)"
