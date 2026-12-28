@@ -26,6 +26,7 @@
  *        books <file> [title]  open one file, and Back leaves (arXiv uses this) */
 #include "ui.h"
 #include <dirent.h>
+#include <ftw.h>
 #include <pty.h>
 #include <termios.h>
 #include <signal.h>
@@ -700,8 +701,10 @@ static void draw_page(void) {
 typedef struct { char label[220], sub[120]; int value, depth; char note[120]; } item;
 
 /* Shows a paged list and returns the index tapped, -1 for Back, or -2
- * for the gear in the header, which shows when gear is set. */
-static int pick(const char *title, item *it, int n, const char *empty, int start, int gear) {
+ * for the gear in the header, which shows when gear is set. With held, a
+ * finger that rests on a row also returns it, and sets *held. */
+static int pick(const char *title, item *it, int n, const char *empty, int start, int gear, int *held) {
+    if (held) *held = 0;
     int per = (H - LIST_Y - 150) / ROW_H, top = start >= 0 ? start / per * per : 0;
     const rect prev_b = {MARGIN, H - 120, 220, 90}, next_b = {W - MARGIN - 220, H - 120, 220, 90};
     const rect gear_b = {W - MARGIN - 110, 28, 120, 110};
@@ -743,9 +746,19 @@ static int pick(const char *title, item *it, int n, const char *empty, int start
                 else if (top + per < n && hit(next_b, e.x, e.y)) press_on(next_b);
                 else if (e.y >= LIST_Y && e.y < LIST_Y + per * ROW_H) {
                     int i = top + (e.y - LIST_Y) / ROW_H;
-                    if (i < n) press_on((rect){0, LIST_Y + (i - top) * ROW_H, W, ROW_H - 2});
+                    if (i < n) {
+                        press_on((rect){0, LIST_Y + (i - top) * ROW_H, W, ROW_H - 2});
+                        event next = held ? input_wait(HOLD_MS) : (event){EV_NONE, 0, 0, 0, 0};
+                        if (held && next.type == EV_NONE) {
+                            /* the lift that follows is not a tap on what opens next */
+                            do next = input_wait(-1); while (next.type != EV_TAP && next.type != EV_POWER);
+                            press_forget();
+                            *held = 1;
+                            return i;
+                        }
+                        if (next.type != EV_NONE) e = next;
+                    }
                 }
-                continue;
             }
             if (e.type != EV_TAP) continue;
             press_forget();
@@ -779,7 +792,7 @@ static int show_contents(void) {
         else it[n].sub[0] = 0;
         n++;
     }
-    int k = pick("Contents", it, n, "This book has no table of contents.", -1, 0);
+    int k = pick("Contents", it, n, "This book has no table of contents.", -1, 0, 0);
     return k >= 0 && it[k].value >= 0 ? it[k].value : -1;
 }
 
@@ -795,7 +808,7 @@ static int show_marks(void) {
         if (!it[i].label[0]) snprintf(it[i].label, sizeof it[i].label, "Page %d", bk.marks[i] + 1);
         snprintf(it[i].sub, sizeof it[i].sub, "page %d", bk.marks[i] + 1);
     }
-    int k = pick("Bookmarks", it, bk.nmarks, "No bookmarks yet. Open the menu and tap the ribbon to add one.", -1, 0);
+    int k = pick("Bookmarks", it, bk.nmarks, "No bookmarks yet. Open the menu and tap the ribbon to add one.", -1, 0, 0);
     return k >= 0 ? it[k].value : -1;
 }
 
@@ -1277,7 +1290,7 @@ static void get_fonts(void) {
             snprintf(it[i].sub, sizeof it[i].sub, "%s", stat(dir, &st) ? "Download" : "On this Kindle");
             it[i].depth = 0;
         }
-        k = pick("Fonts", it, COUNT(FONT_GET), "", k, 0);
+        k = pick("Fonts", it, COUNT(FONT_GET), "", k, 0, 0);
         if (k < 0) return;
         char msg[160], dir[300];
         snprintf(dir, sizeof dir, READER_FONTS "/%s", FONT_GET[k]);
@@ -1308,7 +1321,7 @@ static void get_dicts(void) {
             snprintf(it[i].sub, sizeof it[i].sub, "%s", dict_installed(i) ? "On this Kindle" : DICT_GET[i].size);
             it[i].depth = 0;
         }
-        k = pick("Get dictionaries", it, COUNT(DICT_GET), "", k, 0);
+        k = pick("Get dictionaries", it, COUNT(DICT_GET), "", k, 0, 0);
         if (k < 0) return;
         char msg[200];
         if (dict_installed(k)) {
@@ -1634,12 +1647,97 @@ static int lib_cmp(const void *a, const void *b) {
     return strcasecmp(x->b.title, y->b.title);
 }
 
+static int remove_entry(const char *p, const struct stat *st, int type, struct FTW *ftw) {
+    (void)st, (void)type, (void)ftw;
+    return remove(p);
+}
+
+/* Deletes a book from documents with what Books and the Kindle keep about
+ * it: its state, details and highlights in STATE_DIR, and the Kindle's
+ * <name>.sdr folder beside it. Returns 0 when the book file is gone. */
+static int delete_book(const char *path) {
+    if (strncmp(path, DOCS "/", sizeof DOCS) || strstr(path, "/../")) return -1; /* only what the scan found */
+    if (unlink(path) && errno != ENOENT) return -1;
+    static const char *const exts[] = {".txt", ".meta", ".notes"};
+    char p[600];
+    for (int i = 0; i < COUNT(exts); i++) {
+        state_path(path, exts[i], p, sizeof p);
+        unlink(p);
+    }
+    snprintf(p, sizeof p, "%s", path);
+    char *dot = strrchr(p, '.'), *slash = strrchr(p, '/');
+    struct stat st;
+    if (dot && dot > slash && (size_t)(dot - p) + 5 < sizeof p) {
+        strcpy(dot, ".sdr");
+        if (!lstat(p, &st) && S_ISDIR(st.st_mode)) nftw(p, remove_entry, 8, FTW_DEPTH | FTW_PHYS);
+    }
+    return 0;
+}
+
+/* A book's details, with Open and Delete. Returns 1 to open the book, -1
+ * when it was deleted, and 0 for Back. */
+static int book_details(const entry *e) {
+    const char *dot = strrchr(e->path, '.');
+    char fmt[8] = "";
+    for (int k = 0; dot && dot[k + 1] && k < 6; k++) fmt[k] = (char)toupper((unsigned char)dot[k + 1]), fmt[k + 1] = 0;
+    const rect open_b = {MARGIN, H - 150, (W - 2 * MARGIN - 30) / 2, 100};
+    const rect del_b = {W - MARGIN - open_b.w, H - 150, open_b.w, 100};
+    struct stat st;
+    char size[32] = "", opened[48] = "Never", progress[48] = "Not started", where[300];
+    if (!stat(e->path, &st)) snprintf(size, sizeof size, "%.1f MB", st.st_size / 1048576.0);
+    if (e->b.opened) {
+        time_t t = (time_t)e->b.opened;
+        strftime(opened, sizeof opened, "%e %B %Y", localtime(&t));
+    }
+    if (e->b.pages) snprintf(progress, sizeof progress, "Page %d of %d", e->b.page + 1, e->b.pages);
+    snprintf(where, sizeof where, "%s", e->path + sizeof DOCS); /* inside documents */
+    const char *rows[][2] = {{"Format", fmt}, {"Size", size}, {"Progress", progress}, {"Last read", opened}, {"File", where}};
+    for (;;) {
+        header("Book");
+        char fit[240];
+        text_fit(&f_ui_bold, 40, e->b.title, W - 2 * MARGIN, fit, sizeof fit);
+        text(&f_ui_bold, 40, MARGIN, LIST_Y + 20, fit, BLACK);
+        if (e->b.author[0]) {
+            text_fit(&f_ui, 32, e->b.author, W - 2 * MARGIN, fit, sizeof fit);
+            text(&f_ui, 32, MARGIN, LIST_Y + 80, fit, 0x50);
+        }
+        for (int i = 0; i < COUNT(rows); i++) {
+            int y = LIST_Y + 180 + i * 80;
+            text(&f_ui, 30, MARGIN, y, rows[i][0], 0x60);
+            text_fit(&f_ui, 30, rows[i][1], W - 2 * MARGIN - 220, fit, sizeof fit);
+            text(&f_ui, 30, MARGIN + 220, y, fit, BLACK);
+        }
+        pill(open_b, "Open", 1);
+        pill(del_b, "Delete...", 0);
+        flip_flash(); /* a whole new screen */
+        for (;;) {
+            event ev = input_wait(-1);
+            if (ev.type == EV_POWER) { sleep_now(); continue; }
+            if (ev.type != EV_TAP) continue;
+            if (hit(back_btn, ev.x, ev.y)) return 0;
+            if (hit(open_b, ev.x, ev.y)) return 1;
+            if (!hit(del_b, ev.x, ev.y)) continue;
+            char msg[260];
+            /* the file, not the title: two books can share a title */
+            const char *base = strrchr(e->path, '/');
+            snprintf(msg, sizeof msg, "Delete %s?", base ? base + 1 : e->path);
+            if (confirm("Delete book", msg, "Delete")) {
+                if (delete_book(e->path)) { toast("The book could not be deleted."); sleep(2); break; }
+                return -1;
+            }
+            break; /* draws the details again over the question */
+        }
+    }
+}
+
 static void library(void) {
     static item it[400];
+    int at = -1; /* the book last held, to come back to its page */
     for (;;) {
         nlib = reading_shown = 0;
         scan(DOCS, 0);
         qsort(lib, nlib, sizeof *lib, lib_cmp);
+        if (at >= nlib) at = nlib - 1;
         for (int i = 0; i < nlib; i++) {
             const char *dot = strrchr(lib[i].path, '.');
             char fmt[8] = "";
@@ -1650,9 +1748,14 @@ static void library(void) {
             else snprintf(it[i].sub, sizeof it[i].sub, "%s  new", fmt);
             it[i].depth = 0;
         }
-        int k = pick("Books", it, nlib, "Copy EPUB, PDF or text files into documents.", -1, 1);
+        int held, k = pick("Books", it, nlib, "Copy EPUB, PDF or text files into documents.", at, 1, &held);
+        at = -1;
         if (k == -2) { library_settings(); continue; }
         if (k < 0) return;
+        if (held) {
+            at = k;
+            if (book_details(&lib[k]) != 1) continue;
+        }
         toast("Opening...");
         if (open_book(lib[k].path)) { toast("This file could not be opened."); sleep(2); continue; }
         read_book();
