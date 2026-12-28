@@ -2,6 +2,7 @@
 // `mutool run` and keeps one document open, so turning a page doesn't
 // reload the file. One command per line on stdin, fields split by tabs:
 //   open <path> <w> <h> <em> [css file]  ok <pages> <reflowable> <title> <author>
+//   meta <path>                ok <title> <author>  (leaves the open document open)
 //   layout <w> <h> <em>        ok <pages>        (reflowable documents only)
 //   bounds <page>              ok <w> <h>        (in points)
 //   render <page> <scale> <out.pgm>  ok <w> <h>  (grey, white background)
@@ -65,6 +66,10 @@ for (;;) {
             var reflow = doc.isReflowable();
             if (reflow) doc.layout(+f[2], +f[3], +f[4]);
             out(["ok", doc.countPages(), reflow ? 1 : 0, clean(doc.getMetaData("info:Title")), clean(doc.getMetaData("info:Author"))]);
+        } else if (f[0] === "meta") {
+            // Opening reads the metadata, but nothing is laid out or drawn.
+            var m = Document.openDocument(f[1]);
+            out(["ok", clean(m.getMetaData("info:Title")), clean(m.getMetaData("info:Author"))]);
         } else if (f[0] === "layout") {
             doc.layout(+f[1], +f[2], +f[3]);
             out(["ok", doc.countPages()]);

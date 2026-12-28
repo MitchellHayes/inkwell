@@ -142,7 +142,7 @@ static int ask(char *reply, int n, const char *fmt, ...) {
     vsnprintf(cmd, sizeof cmd - 1, fmt, ap);
     va_end(ap);
     strcat(cmd, "\n");
-    int is_open = !strncmp(cmd, "open\t", 5), is_layout = !strncmp(cmd, "layout\t", 7);
+    int is_open = !strncmp(cmd, "open\t", 5), is_layout = !strncmp(cmd, "layout\t", 7), is_meta = !strncmp(cmd, "meta\t", 5);
     helper_timeout = is_open || is_layout ? -1 : HELPER_TIMEOUT_MS;
     int r = ask_once(reply, n, cmd);
     if (r < 0) {
@@ -151,11 +151,12 @@ static int ask(char *reply, int n, const char *fmt, ...) {
         helper_stop();
         helper_start();
         rlen = 0;
-        /* A book that broke the helper while opening would only do it
-         * again, so that is not retried. The fresh helper serves the next. */
+        /* A book that broke the helper while opening, or while the library
+         * read its details, would only do it again, so that is not retried.
+         * The fresh helper serves the next. */
         int t = helper_timeout;
         helper_timeout = -1; /* reopening is an open and a layout */
-        if (is_open) r = -1;
+        if (is_open || is_meta) r = -1;
         else if (last_open[0] && ask_once(tmp, sizeof tmp, last_open) != 1) r = -1;
         else if (!is_layout && last_layout[0] && ask_once(tmp, sizeof tmp, last_layout) != 1) r = -1;
         else { helper_timeout = t; r = ask_once(reply, n, cmd); }
@@ -292,15 +293,15 @@ static int save_book(const book *b) {
     state_path(b->path, ".txt", p, sizeof p);
     FILE *f = save_begin(p);
     if (!f) return -1;
-    fprintf(f, "path %s\ntitle %s\npage %d\npages %d\nem %d\nmode %d\nturn %d\nopened %ld\n", b->path, b->title, b->page,
-            b->pages, b->em, b->mode, b->turn, b->opened);
+    fprintf(f, "path %s\ntitle %s\nauthor %s\npage %d\npages %d\nem %d\nmode %d\nturn %d\nopened %ld\n", b->path, b->title,
+            b->author, b->page, b->pages, b->em, b->mode, b->turn, b->opened);
     for (int i = 0; i < b->nmarks; i++) fprintf(f, "mark %d\n", b->marks[i]);
     return save_end(f, p, 0);
 }
 static void save_state(void) { save_book(&bk); }
 
-/* Fills in what a state file holds: path, page, size, view, orientation,
- * bookmarks. */
+/* Fills in what a state file holds: path, title, author, page, size, view,
+ * orientation, bookmarks. */
 static void load_state_file(const char *p, book *b) {
     char line[700];
     FILE *f = fopen(p, "r");
@@ -312,6 +313,7 @@ static void load_state_file(const char *p, book *b) {
         *v++ = 0;
         if (!strcmp(line, "path")) snprintf(b->path, sizeof b->path, "%s", v);
         else if (!strcmp(line, "title")) snprintf(b->title, sizeof b->title, "%s", v);
+        else if (!strcmp(line, "author")) snprintf(b->author, sizeof b->author, "%s", v);
         else if (!strcmp(line, "page")) b->page = atoi(v);
         else if (!strcmp(line, "pages")) b->pages = atoi(v);
         else if (!strcmp(line, "em")) b->em = atoi(v);
@@ -337,6 +339,94 @@ static void file_title(const char *path, char *out, int n) {
     char *dot = strrchr(out, '.');
     if (dot && dot != out) *dot = 0;
     for (char *c = out; *c; c++) if (*c == '_') *c = ' ';
+}
+
+static unsigned be32(const unsigned char *p) { return (unsigned)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+
+/* Copies n bytes of MOBI text as UTF-8. Older files are CP1252; their bytes
+ * above 0x7F are taken as Latin-1, which is right for nearly all of them. */
+static void mobi_text(const unsigned char *s, unsigned n, int utf8, char *out, int size) {
+    int o = 0;
+    for (unsigned i = 0; i < n && s[i] && o < size - 3; i++) {
+        unsigned char c = s[i];
+        if (utf8 || c < 0x80) out[o++] = (char)(c == '\t' || c == '\n' || c == '\r' ? ' ' : c);
+        else { out[o++] = (char)(0xC0 | c >> 6); out[o++] = (char)(0x80 | (c & 0x3F)); }
+    }
+    out[o] = 0;
+}
+
+/* The title and author of a MOBI file, from the EXTH header in its first
+ * record. MuPDF converts a whole MOBI to read it (about 1.7 s on a PW4) and
+ * drops its metadata, so this reads the few bytes itself. Leaves title and
+ * author empty when the file has none. */
+static void mobi_meta(const char *path, char *title, int tn, char *author, int an) {
+    title[0] = author[0] = 0;
+    FILE *f = fopen(path, "rb");
+    unsigned char h[86], r[65536];
+    if (!f) return;
+    unsigned off0 = 0, off1 = 0;
+    size_t len = 0;
+    if (fread(h, 1, sizeof h, f) == sizeof h && !memcmp(h + 60, "BOOKMOBI", 8) && (h[76] << 8 | h[77]) > 1) {
+        off0 = be32(h + 78);
+        unsigned char nx[4];
+        if (!fseek(f, 86, SEEK_SET) && fread(nx, 1, 4, f) == 4) off1 = be32(nx);
+        if (off1 > off0 && !fseek(f, off0, SEEK_SET)) len = fread(r, 1, off1 - off0 < sizeof r ? off1 - off0 : sizeof r, f);
+    }
+    fclose(f);
+    if (len < 0x84 || memcmp(r + 16, "MOBI", 4)) return;
+    int utf8 = be32(r + 28) == 65001;
+    unsigned mlen = be32(r + 20), name = be32(r + 0x54), nlen = be32(r + 0x58);
+    if (name < len && nlen <= len - name) mobi_text(r + name, nlen, utf8, title, tn);
+    unsigned x = 16 + mlen;
+    if (!(be32(r + 0x80) & 0x40) || x + 12 > len || memcmp(r + x, "EXTH", 4)) return;
+    unsigned count = be32(r + x + 8), p = x + 12;
+    for (unsigned i = 0; i < count && p + 8 <= len; i++) {
+        unsigned type = be32(r + p), rl = be32(r + p + 4);
+        if (rl < 8 || rl > len - p) break;
+        /* 100 author, 503 the updated title; a second author is left out */
+        if (type == 100 && !author[0]) mobi_text(r + p + 8, rl - 8, utf8, author, an);
+        if (type == 503) mobi_text(r + p + 8, rl - 8, utf8, title, tn);
+        p += rl;
+    }
+}
+
+/* The title and author inside a book, for the library. They are kept in a
+ * .meta file beside the book's state, with the file's size and time, so each
+ * book is read once and again only when the file changes. Returns 1 when
+ * the book had to be read. */
+static int book_meta(const char *path, char *title, int tn, char *author, int an) {
+    char p[600], line[400];
+    struct stat st;
+    title[0] = author[0] = 0;
+    if (stat(path, &st)) return 0;
+    state_path(path, ".meta", p, sizeof p);
+    FILE *f = fopen(p, "r");
+    long size = -1, mtime = -1;
+    while (f && fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\n")] = 0;
+        if (!strncmp(line, "size ", 5)) size = atol(line + 5);
+        else if (!strncmp(line, "mtime ", 6)) mtime = atol(line + 6);
+        else if (!strncmp(line, "title ", 6)) snprintf(title, tn, "%s", line + 6);
+        else if (!strncmp(line, "author ", 7)) snprintf(author, an, "%s", line + 7);
+    }
+    if (f) fclose(f);
+    if (size == (long)st.st_size && mtime == (long)st.st_mtime) return 0;
+    title[0] = author[0] = 0;
+    const char *dot = strrchr(path, '.');
+    char r[1200];
+    if (dot && !strcasecmp(dot, ".mobi")) mobi_meta(path, title, tn, author, an);
+    else if (!(dot && !strcasecmp(dot, ".txt")) && ask(r, sizeof r, "meta\t%s", path)) {
+        field(r, 1, title, tn);
+        field(r, 2, author, an);
+    }
+    /* saved also when nothing was found, so a book without details or one
+     * the helper can't read isn't tried again on every visit */
+    mkdir(STATE_DIR, 0755);
+    if ((f = save_begin(p))) {
+        fprintf(f, "size %ld\nmtime %ld\ntitle %s\nauthor %s\n", (long)st.st_size, (long)st.st_mtime, title, author);
+        save_end(f, p, 0);
+    }
+    return 1;
 }
 
 static int marked(int page) {
@@ -606,7 +696,8 @@ static void draw_page(void) {
 #define ROW_H 120
 #define LIST_Y 170
 
-typedef struct { char label[220], sub[120]; int value, depth; } item;
+/* note is a grey second line. It comes last, as lists fill items in order. */
+typedef struct { char label[220], sub[120]; int value, depth; char note[120]; } item;
 
 /* Shows a paged list and returns the index tapped, -1 for Back, or -2
  * for the gear in the header, which shows when gear is set. */
@@ -624,7 +715,11 @@ static int pick(const char *title, item *it, int n, const char *empty, int start
             char fit[240];
             int subw = it[i].sub[0] ? text_width(&f_ui, 28, it[i].sub) + 30 : 0;
             text_fit(it[i].depth ? &f_ui : &f_ui_bold, 36, it[i].label, W - MARGIN - x - subw, fit, sizeof fit);
-            text(it[i].depth ? &f_ui : &f_ui_bold, 36, x, y + 22, fit, BLACK);
+            text(it[i].depth ? &f_ui : &f_ui_bold, 36, x, y + (it[i].note[0] ? 8 : 22), fit, BLACK);
+            if (it[i].note[0]) {
+                text_fit(&f_ui, 28, it[i].note, W - MARGIN - x - subw, fit, sizeof fit);
+                text(&f_ui, 28, x, y + 62, fit, 0x50);
+            }
             if (it[i].sub[0]) text_right(&f_ui, 28, W - MARGIN, y + 30, it[i].sub, 0x60);
             fill(MARGIN, y + ROW_H - 2, W - 2 * MARGIN, 1, 0xB0);
         }
@@ -834,6 +929,7 @@ static int open_book(const char *path) {
     char title[200], author[120];
     field(r, 3, title, sizeof title);
     field(r, 4, author, sizeof author);
+    if (dot && !strcasecmp(dot, ".mobi") && !title[0] && !author[0]) mobi_meta(path, title, sizeof title, author, sizeof author);
     if (title[0]) snprintf(bk.title, sizeof bk.title, "%s", title);
     if (title_hint && title_hint[0]) snprintf(bk.title, sizeof bk.title, "%s", title_hint);
     if (!bk.title[0]) file_title(path, bk.title, sizeof bk.title);
@@ -1497,7 +1593,7 @@ static int supported(const char *name) {
 
 typedef struct { char path[512]; book b; } entry;
 static entry lib[400];
-static int nlib;
+static int nlib, reading_shown;
 
 static void scan(const char *dir, int depth) {
     DIR *d = opendir(dir);
@@ -1517,6 +1613,15 @@ static void scan(const char *dir, int depth) {
             memset(e, 0, sizeof *e);
             snprintf(e->path, sizeof e->path, "%s", p);
             load_state(p, &e->b);
+            /* the book's own title over its file name, once it was read */
+            char title[200], author[120];
+            if (book_meta(p, title, sizeof title, author, sizeof author) && !reading_shown) {
+                toast("Reading book details...");
+                reading_shown = 1;
+            }
+            if (title[0]) snprintf(e->b.title, sizeof e->b.title, "%s", title);
+            if (!e->b.author[0]) snprintf(e->b.author, sizeof e->b.author, "%s", author);
+            if (!strcasecmp(e->b.author, "Unknown")) e->b.author[0] = 0; /* calibre's word for none */
             if (!e->b.title[0]) file_title(p, e->b.title, sizeof e->b.title);
         }
     }
@@ -1532,7 +1637,7 @@ static int lib_cmp(const void *a, const void *b) {
 static void library(void) {
     static item it[400];
     for (;;) {
-        nlib = 0;
+        nlib = reading_shown = 0;
         scan(DOCS, 0);
         qsort(lib, nlib, sizeof *lib, lib_cmp);
         for (int i = 0; i < nlib; i++) {
@@ -1540,6 +1645,7 @@ static void library(void) {
             char fmt[8] = "";
             for (int k = 0; dot && dot[k + 1] && k < 6; k++) fmt[k] = (char)(dot[k + 1] >= 'a' ? dot[k + 1] - 32 : dot[k + 1]), fmt[k + 1] = 0;
             snprintf(it[i].label, sizeof it[i].label, "%s", lib[i].b.title);
+            snprintf(it[i].note, sizeof it[i].note, "%s", lib[i].b.author);
             if (lib[i].b.pages) snprintf(it[i].sub, sizeof it[i].sub, "%s  %d%%", fmt, (lib[i].b.page + 1) * 100 / lib[i].b.pages);
             else snprintf(it[i].sub, sizeof it[i].sub, "%s  new", fmt);
             it[i].depth = 0;
