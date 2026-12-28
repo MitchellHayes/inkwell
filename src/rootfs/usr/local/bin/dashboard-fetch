@@ -26,6 +26,8 @@ import fcntl
 import json
 import os
 import re
+import selectors
+import signal
 import subprocess
 import sys
 import time
@@ -347,21 +349,49 @@ def own_lines(out):
     the server's. It is on the drive, so an update over Wi-Fi keeps it."""
     if not os.path.isfile(LINES):
         return
-    try:
-        run = subprocess.run(["sh", LINES], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("dashboard-lines.sh took longer than 30 s")
+    # Bound output before collecting it, and stop the entire script's process
+    # group on a timeout (a shell may have started a slow network command).
+    deadline = time.monotonic() + 30
+    with subprocess.Popen(["sh", LINES], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=True) as run, selectors.DefaultSelector() as sel:
+        stdout, stderr = bytearray(), bytearray()
+        sel.register(run.stdout, selectors.EVENT_READ, stdout)
+        sel.register(run.stderr, selectors.EVENT_READ, stderr)
+        try:
+            while sel.get_map():
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise subprocess.TimeoutExpired(run.args, 30)
+                for key, _ in sel.select(left):
+                    chunk = os.read(key.fd, 4096)
+                    if not chunk:
+                        sel.unregister(key.fileobj)
+                        continue
+                    key.data.extend(chunk)
+                    if len(stdout) + len(stderr) > 65536:
+                        raise RuntimeError("dashboard-lines.sh output exceeds 64 KiB")
+            run.wait(timeout=max(0, deadline - time.monotonic()))
+        except (RuntimeError, subprocess.TimeoutExpired) as e:
+            try:
+                os.killpg(run.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if isinstance(e, subprocess.TimeoutExpired):
+                raise RuntimeError("dashboard-lines.sh took longer than 30 s") from None
+            raise
     if run.returncode:
-        err = run.stderr.decode("utf-8", "replace").strip().splitlines()
-        raise RuntimeError(err[-1] if err else "dashboard-lines.sh exited %d" % run.returncode)
+        err = stderr.decode("utf-8", "replace").strip().splitlines()
+        raise RuntimeError((err[-1] if err else "dashboard-lines.sh exited %d" % run.returncode)[:200])
     has_title = any(row[0] == "srvtitle" for row in out)
-    for row in run.stdout.decode("utf-8", "replace").splitlines()[:32]:
+    nlines = sum(row[0] == "line" for row in out)
+    for row in stdout.decode("utf-8", "replace").splitlines()[:32]:
         f = row.split("\t")
         if f[0] == "srvtitle" and len(f) >= 2 and not has_title:
             out.append(["srvtitle", clean(f[1])])
             has_title = True
-        elif f[0] == "line" and len(f) >= 3:
-            out.append(["line", clean(f[1]), clean(f[2])])
+        elif f[0] == "line" and len(f) >= 3 and nlines < 16:
+            out.append(["line", clean(f[1])[:120], clean(f[2])[:120]])
+            nlines += 1
 
 
 def action(conf, ident):

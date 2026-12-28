@@ -37,4 +37,14 @@ printf 'printf "line\\tA\\tB\\n"; echo first >&2; echo "no token" >&2; exit 3\n'
 fetch
 grep -q "^error${tab}Lines${tab}no token$" "$W/cache" || fail "error row"
 ! grep -q "^line" "$W/cache" || fail "rows from a failed run"
+
+# A verbose hook must not use unbounded memory or add partial rows.
+printf 'printf "line\\tA\\tB\\n"; head -c 70000 /dev/zero\n' > "$W/lines.sh"
+fetch
+grep -q "^error${tab}Lines${tab}dashboard-lines.sh output exceeds 64 KiB$" "$W/cache" || fail "output cap"
+! grep -q "^line" "$W/cache" || fail "rows from an oversized run"
+
+printf 'i=0; while [ "$i" -lt 30 ]; do printf "line\\t%s\\tvalue\\n" "$i"; i=$((i + 1)); done\n' > "$W/lines.sh"
+fetch
+[ "$(grep -c '^line' "$W/cache")" = 16 ] || fail "display row limit"
 echo "dashboard: ok"
