@@ -905,11 +905,29 @@ static void setting_text(const setting *s, char *out, int n) {
     } else snprintf(out, n, "%d", EMS[v]); /* a font size */
 }
 
-/* One row per setting, with < and > to step through its choices, then a
- * note and up to four buttons, two to a line, under the rows. Returns the
- * button tapped, from 1, or 0 on Back. */
+/* A list of a setting's choices, the current one marked. A tap sets it;
+ * Back leaves it as it was. */
+static void choose_setting(const setting *s) {
+    item *it = calloc(s->count, sizeof *it);
+    if (!it) return;
+    int was = *s->value;
+    for (int v = 0; v < s->count; v++) {
+        *s->value = v;
+        setting_text(s, it[v].label, sizeof it[v].label);
+        if (v == was) snprintf(it[v].sub, sizeof it[v].sub, "Current");
+        it[v].value = v;
+    }
+    *s->value = was;
+    int k = pick(s->label, it, s->count, "", was, 0);
+    if (k >= 0) *s->value = k;
+    free(it);
+}
+
+/* One row per setting with its choice on a button, then a note and up to
+ * four buttons, two to a line, under the rows. A tap on a row opens its
+ * choices. Returns the button tapped, from 1, or 0 on Back. */
 static int edit_settings(const char *title, setting *rows, int nr, const char *note, const char *const *actions, int nact) {
-    rect less[MAX_ROWS], more[MAX_ROWS], act[4];
+    rect row[MAX_ROWS], value[MAX_ROWS], act[4];
     int below = (note ? 110 : 40) + (nact + 1) / 2 * 130 + 40;
     int rh = LIST_Y + nr * ROW_H + below > H ? (H - LIST_Y - below) / nr : ROW_H; /* the rows and the buttons fit */
     for (int i = 0; i < nact; i++) {
@@ -918,53 +936,41 @@ static int edit_settings(const char *title, setting *rows, int nr, const char *n
     }
     for (int i = 0; i < nr; i++) {
         int y = LIST_Y + i * rh;
-        less[i] = (rect){W - MARGIN - 230, y + 12, 100, 90};
-        more[i] = (rect){W - MARGIN - 100, y + 12, 100, 90};
+        row[i] = (rect){MARGIN, y, W - 2 * MARGIN, rh};
+        int ph = rh - 24 < 90 ? rh - 24 : 90; /* a gap to the rules when rows are short */
+        value[i] = (rect){W - MARGIN - 420, y + (rh - ph) / 2, 420, ph};
     }
-    int dirty_row = -1, first = 1;
     for (;;) {
         header(title);
         for (int i = 0; i < nr; i++) {
-            int y = LIST_Y + i * rh;
-            char v[80], fit[80];
-            text(&f_ui_bold, 36, MARGIN, y + 36, rows[i].label, BLACK);
+            char v[80];
+            text(&f_ui_bold, 36, MARGIN, LIST_Y + i * rh + rh / 2 - 24, rows[i].label, BLACK);
             setting_text(&rows[i], v, sizeof v);
-            text_fit(&f_ui, 32, v, W - 2 * MARGIN - 300 - 260, fit, sizeof fit);
-            text_right(&f_ui, 32, W - MARGIN - 260, y + 40, fit, 0x40);
-            pill(less[i], "<", 0);
-            pill(more[i], ">", 0);
-            fill(MARGIN, y + rh - 2, W - 2 * MARGIN, 1, 0xB0);
+            pill(value[i], v, 0);
+            fill(MARGIN, LIST_Y + i * rh + rh - 2, W - 2 * MARGIN, 1, 0xB0);
         }
         if (note) text(&f_ui, 28, MARGIN, LIST_Y + nr * rh + 30, note, 0x50);
         for (int i = 0; i < nact; i++) pill(act[i], actions[i], 0);
-        /* the first draw replaces a whole other screen, so it flashes */
-        if (first) flip_flash();
-        else if (dirty_row < 0) flip();
-        else refresh(0, LIST_Y + dirty_row * rh, W, rh, WF_GC16, 0, 0);
-        first = 0;
-        dirty_row = -1;
-        while (dirty_row < 0) {
+        /* it replaces a whole other screen: the last page or a list */
+        flip_flash();
+        int chosen = -1;
+        while (chosen < 0) {
             event e = input_wait(-1);
             if (e.type == EV_POWER) { sleep_now(); continue; }
             if (e.type == EV_DOWN) {
                 if (hit(back_btn, e.x, e.y)) press_on(back_btn);
                 for (int i = 0; i < nact; i++) if (hit(act[i], e.x, e.y)) press_on(act[i]);
-                for (int i = 0; i < nr; i++) {
-                    if (hit(less[i], e.x, e.y)) press_on(less[i]);
-                    if (hit(more[i], e.x, e.y)) press_on(more[i]);
-                }
+                for (int i = 0; i < nr; i++) if (hit(row[i], e.x, e.y)) press_on(value[i]);
                 continue;
             }
             if (e.type != EV_TAP) continue;
             press_forget();
             if (hit(back_btn, e.x, e.y)) return 0;
             for (int i = 0; i < nact; i++) if (hit(act[i], e.x, e.y)) return i + 1;
-            for (int i = 0; i < nr; i++) {
-                int step = hit(less[i], e.x, e.y) ? -1 : hit(more[i], e.x, e.y) ? 1 : 0, v = *rows[i].value + step;
-                if (step && v >= 0 && v < rows[i].count) { *rows[i].value = v; dirty_row = i; }
-            }
-            if (dirty_row < 0) press_off();
+            for (int i = 0; i < nr; i++) if (hit(row[i], e.x, e.y)) chosen = i;
+            if (chosen < 0) press_off();
         }
+        choose_setting(&rows[chosen]);
     }
 }
 
