@@ -3,6 +3,7 @@
 // reload the file. One command per line on stdin, fields split by tabs:
 //   open <path> <w> <h> <em> [css file]  ok <pages> <reflowable> <title> <author>
 //   meta <path>                ok <title> <author>  (leaves the open document open)
+//   cover <path> <w> <h> <out.pgm>  ok <w> <h>  (the first page, fitted in w x h; also leaves it open)
 //   layout <w> <h> <em>        ok <pages>        (reflowable documents only)
 //   bounds <page>              ok <w> <h>        (in points)
 //   render <page> <scale> <out.pgm>  ok <w> <h>  (grey, white background)
@@ -70,6 +71,15 @@ for (;;) {
             // Opening reads the metadata, but nothing is laid out or drawn.
             var m = Document.openDocument(f[1]);
             out(["ok", clean(m.getMetaData("info:Title")), clean(m.getMetaData("info:Author"))]);
+        } else if (f[0] === "cover") {
+            // Reflowable books get a page of 2:3, a cover's shape.
+            var c = Document.openDocument(f[1]);
+            if (c.isReflowable()) c.layout(600, 900, 22);
+            var cp = c.loadPage(0), cb = cp.getBounds();
+            var cs = Math.min(+f[2] / (cb[2] - cb[0]), +f[3] / (cb[3] - cb[1]));
+            var cpix = cp.toPixmap(Matrix.scale(cs, cs), ColorSpace.DeviceGray, false);
+            cpix.saveAsPNM(f[4]);
+            out(["ok", cpix.getWidth(), cpix.getHeight()]);
         } else if (f[0] === "layout") {
             doc.layout(+f[1], +f[2], +f[3]);
             out(["ok", doc.countPages()]);

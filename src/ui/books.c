@@ -143,7 +143,7 @@ static int ask(char *reply, int n, const char *fmt, ...) {
     vsnprintf(cmd, sizeof cmd - 1, fmt, ap);
     va_end(ap);
     strcat(cmd, "\n");
-    int is_open = !strncmp(cmd, "open\t", 5), is_layout = !strncmp(cmd, "layout\t", 7), is_meta = !strncmp(cmd, "meta\t", 5);
+    int is_open = !strncmp(cmd, "open\t", 5), is_layout = !strncmp(cmd, "layout\t", 7), is_meta = !strncmp(cmd, "meta\t", 5) || !strncmp(cmd, "cover\t", 6);
     helper_timeout = is_open || is_layout ? -1 : HELPER_TIMEOUT_MS;
     int r = ask_once(reply, n, cmd);
     if (r < 0) {
@@ -153,7 +153,8 @@ static int ask(char *reply, int n, const char *fmt, ...) {
         helper_start();
         rlen = 0;
         /* A book that broke the helper while opening, or while the library
-         * read its details, would only do it again, so that is not retried.
+         * read its details or cover, would only do it again, so that is not
+         * retried.
          * The fresh helper serves the next. */
         int t = helper_timeout;
         helper_timeout = -1; /* reopening is an open and a layout */
@@ -700,20 +701,64 @@ static void draw_page(void) {
 /* note is a grey second line. It comes last, as lists fill items in order. */
 typedef struct { char label[220], sub[120]; int value, depth; char note[120]; } item;
 
-/* Shows a paged list and returns the index tapped, -1 for Back, or -2
- * for the gear in the header, which shows when gear is set. With held, a
- * finger that rests on a row also returns it, and sets *held. */
-static int pick(const char *title, item *it, int n, const char *empty, int start, int gear, int *held) {
+/* What pick() shows besides the list: the gear and Sort buttons in the
+ * header, and the library's books as covers in a grid. */
+enum { PICK_GEAR = 1, PICK_SORT = 2, PICK_COVERS = 4 };
+/* In the library, below: an item's value is its book in lib. */
+static void cover_tile(int book, rect r);
+static int cover_missing(int book);
+static void cover_make(int book);
+
+/* Covers are made once at the size of the biggest grid's, and drawn
+ * smaller for the others. */
+#define COVER_W 330
+#define COVER_H 495
+
+/* The covers grid that Grid chose: tw x th for each tile, with a cover of
+ * up to cw x ch in it (2:3) and two lines of text under it. */
+typedef struct { int cols, rows, tw, th, cw, ch; } grid;
+static grid grid_now(void) {
+    grid g = {GRIDS[style.grid].cols, GRIDS[style.grid].rows, 0, 0, 0, 0};
+    g.tw = (W - 2 * MARGIN + 40) / g.cols;
+    g.th = (H - 130 - LIST_Y - 8) / g.rows;
+    g.cw = g.tw - 40;
+    g.ch = g.cw * 3 / 2;
+    if (g.ch > g.th - 84) { g.ch = g.th - 84; g.cw = g.ch * 2 / 3; }
+    return g;
+}
+
+/* Where slot k of a page is, and so the area a press inverts. */
+static rect pick_slot(int flags, int k) {
+    if (flags & PICK_COVERS) {
+        grid g = grid_now();
+        int x = MARGIN - 12 + k % g.cols * g.tw + (g.tw - 40 - g.cw) / 2; /* centred when the height limits it */
+        return (rect){x, LIST_Y + 8 + k / g.cols * g.th, g.cw + 24, g.th - 8};
+    }
+    return (rect){0, LIST_Y + k * ROW_H, W, ROW_H - 2};
+}
+static int pick_hit(int flags, int per, int x, int y) {
+    for (int k = 0; k < per; k++) if (hit(pick_slot(flags, k), x, y)) return k;
+    return -1;
+}
+
+/* Shows a paged list and returns the index tapped, -1 for Back, -2 for
+ * the gear or -3 for Sort (with those flags). With held, a finger that
+ * rests on an item also returns it, and sets *held. With PICK_COVERS the
+ * items are books in lib, drawn as covers; covers not made yet are made
+ * after the page shows, one at a time until a finger touches the screen. */
+static int pick(const char *title, item *it, int n, const char *empty, int start, int flags, int *held) {
     if (held) *held = 0;
-    int per = (H - LIST_Y - 150) / ROW_H, top = start >= 0 ? start / per * per : 0;
+    int per = flags & PICK_COVERS ? GRIDS[style.grid].cols * GRIDS[style.grid].rows : (H - LIST_Y - 150) / ROW_H, top = start >= 0 ? start / per * per : 0;
     const rect prev_b = {MARGIN, H - 120, 220, 90}, next_b = {W - MARGIN - 220, H - 120, 220, 90};
-    const rect gear_b = {W - MARGIN - 110, 28, 120, 110};
+    const rect gear_b = {W - MARGIN - 110, 28, 120, 110}, sort_b = {W - MARGIN - 350, 43, 200, 80};
     int first = 1;
     for (;;) {
         header(title);
-        if (gear) icon_gear(gear_b.x + gear_b.w / 2.0f, gear_b.y + gear_b.h / 2.0f, 96);
+        if (flags & PICK_GEAR) icon_gear(gear_b.x + gear_b.w / 2.0f, gear_b.y + gear_b.h / 2.0f, 96);
+        if (flags & PICK_SORT) pill(sort_b, "Sort", 0);
         if (!n) text(&f_ui, 36, MARGIN, LIST_Y + 40, empty, 0x50);
         for (int i = top; i < n && i < top + per; i++) {
+            if (flags & PICK_COVERS) { cover_tile(it[i].value, pick_slot(flags, i - top)); continue; }
             int y = LIST_Y + (i - top) * ROW_H, x = MARGIN + it[i].depth * 34;
             char fit[240];
             int subw = it[i].sub[0] ? text_width(&f_ui, 28, it[i].sub) + 30 : 0;
@@ -733,43 +778,53 @@ static int pick(const char *title, item *it, int n, const char *empty, int start
             snprintf(pgs, sizeof pgs, "%d / %d", top / per + 1, (n + per - 1) / per);
             text_center(&f_ui, 30, W / 2, H - 92, pgs, 0x50);
         }
-        if (first) flip_flash(); /* the list replaces a whole other screen */
+        /* the list replaces a whole other screen; covers are pictures, and a
+         * partial update over the last page's would leave them ghosting */
+        if (first || flags & PICK_COVERS) flip_flash();
         else flip();
         first = 0;
+        for (int i = top; flags & PICK_COVERS && i < n && i < top + per; i++) {
+            if (!cover_missing(it[i].value)) continue;
+            input_read();
+            if (evq_head != evq_tail) break; /* the reader comes first */
+            cover_make(it[i].value);
+            rect r = pick_slot(flags, i - top);
+            fill(r.x, r.y, r.w, r.h, WHITE);
+            cover_tile(it[i].value, r);
+            refresh(r.x, r.y, r.w, r.h, WF_GC16, 0, 0);
+        }
         for (;;) {
             event e = input_wait(-1);
             if (e.type == EV_POWER) { sleep_now(); continue; }
             if (e.type == EV_DOWN) {
+                int k = pick_hit(flags, per, e.x, e.y);
                 if (hit(back_btn, e.x, e.y)) press_on(back_btn);
-                else if (gear && hit(gear_b, e.x, e.y)) press_on(gear_b);
+                else if (flags & PICK_GEAR && hit(gear_b, e.x, e.y)) press_on(gear_b);
+                else if (flags & PICK_SORT && hit(sort_b, e.x, e.y)) press_on(sort_b);
                 else if (top > 0 && hit(prev_b, e.x, e.y)) press_on(prev_b);
                 else if (top + per < n && hit(next_b, e.x, e.y)) press_on(next_b);
-                else if (e.y >= LIST_Y && e.y < LIST_Y + per * ROW_H) {
-                    int i = top + (e.y - LIST_Y) / ROW_H;
-                    if (i < n) {
-                        press_on((rect){0, LIST_Y + (i - top) * ROW_H, W, ROW_H - 2});
-                        event next = held ? input_wait(HOLD_MS) : (event){EV_NONE, 0, 0, 0, 0};
-                        if (held && next.type == EV_NONE) {
-                            /* the lift that follows is not a tap on what opens next */
-                            do next = input_wait(-1); while (next.type != EV_TAP && next.type != EV_POWER);
-                            press_forget();
-                            *held = 1;
-                            return i;
-                        }
-                        if (next.type != EV_NONE) e = next;
+                else if (k >= 0 && top + k < n) {
+                    press_on(pick_slot(flags, k));
+                    event next = held ? input_wait(HOLD_MS) : (event){EV_NONE, 0, 0, 0, 0};
+                    if (held && next.type == EV_NONE) {
+                        /* the lift that follows is not a tap on what opens next */
+                        do next = input_wait(-1); while (next.type != EV_TAP && next.type != EV_POWER);
+                        press_forget();
+                        *held = 1;
+                        return top + k;
                     }
+                    if (next.type != EV_NONE) e = next;
                 }
             }
             if (e.type != EV_TAP) continue;
             press_forget();
             if (hit(back_btn, e.x, e.y)) return -1;
-            if (gear && hit(gear_b, e.x, e.y)) return -2;
+            if (flags & PICK_GEAR && hit(gear_b, e.x, e.y)) return -2;
+            if (flags & PICK_SORT && hit(sort_b, e.x, e.y)) return -3;
             if (top > 0 && hit(prev_b, e.x, e.y)) { top -= per; break; }
             if (top + per < n && hit(next_b, e.x, e.y)) { top += per; break; }
-            if (e.y >= LIST_Y && e.y < LIST_Y + per * ROW_H) {
-                int i = top + (e.y - LIST_Y) / ROW_H;
-                if (i < n) return i;
-            }
+            int k = pick_hit(flags, per, e.x, e.y);
+            if (k >= 0 && top + k < n) return top + k;
             press_off();
         }
     }
@@ -1002,6 +1057,9 @@ static void setting_text(const setting *s, char *out, int n) {
     else if (s->value == &bk.turn || s->value == &style.turn) snprintf(out, n, "%s", TURNS[v]);
     else if (s->value == &style.comic) snprintf(out, n, "%s", COMIC_VIEWS[v].name);
     else if (s->value == &style.dict_size) snprintf(out, n, "%d", DICT_SIZES[v]);
+    else if (s->value == &style.sort) snprintf(out, n, "%s", SORTS[v]);
+    else if (s->value == &style.view) snprintf(out, n, "%s", VIEWS[v]);
+    else if (s->value == &style.grid) snprintf(out, n, "%s", GRIDS[v].name);
     else if (s->value == &style.dict_font) snprintf(out, n, "%s", fonts[DICT_FONT0 + v].name);
     else if (s->value == &style.flash) {
         int saved = flash_pages, every;
@@ -1604,7 +1662,7 @@ static int supported(const char *name) {
     return 0;
 }
 
-typedef struct { char path[512]; book b; } entry;
+typedef struct { char path[512]; book b; long added; } entry; /* added: the file's time */
 static entry lib[400];
 static int nlib, reading_shown;
 
@@ -1625,6 +1683,7 @@ static void scan(const char *dir, int depth) {
             entry *e = &lib[nlib++];
             memset(e, 0, sizeof *e);
             snprintf(e->path, sizeof e->path, "%s", p);
+            e->added = (long)st.st_mtime;
             load_state(p, &e->b);
             /* the book's own title over its file name, once it was read */
             char title[200], author[120];
@@ -1641,10 +1700,108 @@ static void scan(const char *dir, int depth) {
     closedir(d);
 }
 
+/* In the order Sort chose; ties, and books with no author, by title. */
 static int lib_cmp(const void *a, const void *b) {
     const entry *x = a, *y = b;
-    if (x->b.opened != y->b.opened) return x->b.opened < y->b.opened ? 1 : -1;
+    if (style.sort == 0 && x->b.opened != y->b.opened) return x->b.opened < y->b.opened ? 1 : -1;
+    if (style.sort == 2 && !x->b.author[0] != !y->b.author[0]) return x->b.author[0] ? -1 : 1;
+    if (style.sort == 2 && x->b.author[0]) {
+        int c = strcasecmp(x->b.author, y->b.author);
+        if (c) return c;
+    }
+    if (style.sort == 3 && x->added != y->added) return x->added < y->added ? 1 : -1;
     return strcasecmp(x->b.title, y->b.title);
+}
+
+/* The format and progress, such as "EPUB  42%". */
+static void book_sub(const entry *e, char *out, int n) {
+    const char *dot = strrchr(e->path, '.');
+    char fmt[8] = "";
+    for (int k = 0; dot && dot[k + 1] && k < 6; k++) fmt[k] = (char)toupper((unsigned char)dot[k + 1]), fmt[k + 1] = 0;
+    if (e->b.pages) snprintf(out, n, "%s  %d%%", fmt, (e->b.page + 1) * 100 / e->b.pages);
+    else snprintf(out, n, "%s  new", fmt);
+}
+
+/* ---- covers: a book's first page, drawn small once and kept in STATE_DIR as
+ * <id>.cover (a grey PGM). An empty file says the book has none to show. */
+
+static int cover_missing(int book) {
+    char p[600];
+    struct stat bs, cs;
+    state_path(lib[book].path, ".cover", p, sizeof p);
+    return stat(p, &cs) || (!stat(lib[book].path, &bs) && cs.st_mtime < bs.st_mtime);
+}
+
+static void cover_make(int book) {
+    char p[600], tmp[620], r[200];
+    const char *dot = strrchr(lib[book].path, '.');
+    mkdir(STATE_DIR, 0755);
+    state_path(lib[book].path, ".cover", p, sizeof p);
+    snprintf(tmp, sizeof tmp, "%s.part", p);
+    int ok = !(dot && !strcasecmp(dot, ".txt")) && /* a text file's first page is only text */
+             ask(r, sizeof r, "cover\t%s\t%d\t%d\t%s", lib[book].path, COVER_W, COVER_H, tmp);
+    if (ok && !rename(tmp, p)) return;
+    unlink(tmp);
+    FILE *f = fopen(p, "w"); /* none, so it isn't tried again until the book changes */
+    if (f) fclose(f);
+}
+
+typedef struct { int x, y, lines; } card_ctx;
+static void cover_card_line(const char *line, int n, void *c) {
+    card_ctx *k = c;
+    char t[200];
+    if (++k->lines > 6) return;
+    snprintf(t, sizeof t, "%.*s", n, line);
+    text(&f_ui_bold, 28, k->x, k->y + (k->lines - 1) * 36, t, BLACK);
+}
+
+/* Draws im shrunk to fit w x h at (x, y), centred, each pixel the average
+ * of the ones it covers. Returns the rectangle drawn. */
+static rect blit_shrunk(const image *im, int x, int y, int w, int h) {
+    float f = fminf(1.0f, fminf((float)w / im->w, (float)h / im->h));
+    int dw = (int)(im->w * f), dh = (int)(im->h * f), dx = x + (w - dw) / 2, dy = y + (h - dh) / 2;
+    for (int j = 0; j < dh; j++) {
+        int y0 = (int)(j / f), y1 = (int)((j + 1) / f);
+        if (y1 <= y0) y1 = y0 + 1;
+        if (y1 > im->h) y1 = im->h;
+        for (int i = 0; i < dw; i++) {
+            int x0 = (int)(i / f), x1 = (int)((i + 1) / f), sum = 0, n = 0;
+            if (x1 <= x0) x1 = x0 + 1;
+            if (x1 > im->w) x1 = im->w;
+            for (int b = y0; b < y1; b++)
+                for (int a = x0; a < x1; a++) sum += im->px[b * im->w + a], n++;
+            if (dy + j >= 0 && dy + j < H && dx + i >= 0 && dx + i < W) fb[(dy + j) * PITCH + dx + i] = (unsigned char)(n ? sum / n : 255);
+        }
+    }
+    return (rect){dx, dy, dw, dh};
+}
+
+/* One book in the covers grid: its cover, or a card with its title and
+ * author, then the title and progress under it. */
+static void cover_tile(int book, rect r) {
+    const entry *e = &lib[book];
+    grid g = grid_now();
+    int x = r.x + 12, y = r.y + 4, px = g.cw >= 280 ? 30 : 24;
+    char p[600], fit[240];
+    image im = {0, 0, 0};
+    state_path(e->path, ".cover", p, sizeof p);
+    if (!read_pgm(p, &im)) {
+        rect d = blit_shrunk(&im, x, y, g.cw, g.ch);
+        frame(d.x - 1, d.y - 1, d.w + 2, d.h + 2, 1, 0xA0);
+    } else {
+        frame(x, y, g.cw, g.ch, 2, BLACK);
+        card_ctx c = {x + 16, y + 20, 0};
+        text_wrap(&f_ui_bold, 28, e->b.title, g.cw - 32, cover_card_line, &c);
+        if (e->b.author[0]) {
+            text_fit(&f_ui, 24, e->b.author, g.cw - 32, fit, sizeof fit);
+            text(&f_ui, 24, x + 16, y + g.ch - 50, fit, 0x50);
+        }
+    }
+    free(im.px);
+    text_fit(&f_ui_bold, px, e->b.title, g.cw, fit, sizeof fit);
+    text(&f_ui_bold, px, x, y + g.ch + 8, fit, BLACK);
+    book_sub(e, fit, sizeof fit);
+    text(&f_ui, px - 2, x, y + g.ch + 14 + px, fit, 0x60);
 }
 
 static int remove_entry(const char *p, const struct stat *st, int type, struct FTW *ftw) {
@@ -1653,12 +1810,12 @@ static int remove_entry(const char *p, const struct stat *st, int type, struct F
 }
 
 /* Deletes a book from documents with what Books and the Kindle keep about
- * it: its state, details and highlights in STATE_DIR, and the Kindle's
+ * it: its state, details, highlights and cover in STATE_DIR, and the Kindle's
  * <name>.sdr folder beside it. Returns 0 when the book file is gone. */
 static int delete_book(const char *path) {
     if (strncmp(path, DOCS "/", sizeof DOCS) || strstr(path, "/../")) return -1; /* only what the scan found */
     if (unlink(path) && errno != ENOENT) return -1;
-    static const char *const exts[] = {".txt", ".meta", ".notes"};
+    static const char *const exts[] = {".txt", ".meta", ".notes", ".cover"};
     char p[600];
     for (int i = 0; i < COUNT(exts); i++) {
         state_path(path, exts[i], p, sizeof p);
@@ -1739,18 +1896,23 @@ static void library(void) {
         qsort(lib, nlib, sizeof *lib, lib_cmp);
         if (at >= nlib) at = nlib - 1;
         for (int i = 0; i < nlib; i++) {
-            const char *dot = strrchr(lib[i].path, '.');
-            char fmt[8] = "";
-            for (int k = 0; dot && dot[k + 1] && k < 6; k++) fmt[k] = (char)(dot[k + 1] >= 'a' ? dot[k + 1] - 32 : dot[k + 1]), fmt[k + 1] = 0;
             snprintf(it[i].label, sizeof it[i].label, "%s", lib[i].b.title);
             snprintf(it[i].note, sizeof it[i].note, "%s", lib[i].b.author);
-            if (lib[i].b.pages) snprintf(it[i].sub, sizeof it[i].sub, "%s  %d%%", fmt, (lib[i].b.page + 1) * 100 / lib[i].b.pages);
-            else snprintf(it[i].sub, sizeof it[i].sub, "%s  new", fmt);
+            book_sub(&lib[i], it[i].sub, sizeof it[i].sub);
+            it[i].value = i;
             it[i].depth = 0;
         }
-        int held, k = pick("Books", it, nlib, "Copy EPUB, PDF or text files into documents.", at, 1, &held);
+        int flags = PICK_GEAR | PICK_SORT | (style.view ? PICK_COVERS : 0);
+        int held, k = pick("Books", it, nlib, "Copy EPUB, PDF or text files into documents.", at, flags, &held);
         at = -1;
         if (k == -2) { library_settings(); continue; }
+        if (k == -3) {
+            setting rows[] = {{"Sort by", &style.sort, COUNT(SORTS)}, {"View", &style.view, COUNT(VIEWS)},
+                              {"Grid", &style.grid, COUNT(GRIDS)}};
+            edit_settings("Sort", rows, 3, "Grid is columns by rows. Covers come from each book's first page.", 0, 0);
+            settings_save();
+            continue;
+        }
         if (k < 0) return;
         if (held) {
             at = k;
