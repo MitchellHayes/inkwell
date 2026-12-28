@@ -1909,7 +1909,7 @@ static void library(void) {
         if (k == -3) {
             setting rows[] = {{"Sort by", &style.sort, COUNT(SORTS)}, {"View", &style.view, COUNT(VIEWS)},
                               {"Grid", &style.grid, COUNT(GRIDS)}};
-            edit_settings("Sort", rows, 3, "Grid is columns by rows. Covers come from each book's first page.", 0, 0);
+            edit_settings("Sort", rows, 3, "Grid is columns by rows.", 0, 0);
             settings_save();
             continue;
         }
