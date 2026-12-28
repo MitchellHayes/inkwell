@@ -1722,7 +1722,7 @@ static void book_sub(const entry *e, char *out, int n) {
     else snprintf(out, n, "%s  new", fmt);
 }
 
-/* ---- covers: a book's first page, drawn small once and kept in STATE_DIR as
+/* ---- covers: a book's cover image (else its first page), drawn small once and kept in STATE_DIR as
  * <id>.cover (a grey PGM). An empty file says the book has none to show. */
 
 static int cover_missing(int book) {
