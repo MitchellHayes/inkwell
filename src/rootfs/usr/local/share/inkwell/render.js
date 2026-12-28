@@ -82,17 +82,23 @@ function mobiCover(path) {
     function u32(o) { return (u16(o) * 65536) + u16(o + 2); }
     if (n < 86 || b.slice(60, 68).asString() !== "BOOKMOBI") return null;
     var recs = u16(76);
+    if (!recs || 78 + 8 * recs > n) return null;
     function rec(i) { return i < recs ? u32(78 + 8 * i) : n; }
-    var r = rec(0);
-    if (b.slice(r + 16, r + 20).asString() !== "MOBI" || !(u32(r + 0x80) & 0x40)) return null;
+    var r = rec(0), end = rec(1);
+    if (r < 78 + 8 * recs || end > n || end - r < 0x84 ||
+        b.slice(r + 16, r + 20).asString() !== "MOBI" || !(u32(r + 0x80) & 0x40)) return null;
     var first = u32(r + 0x6C), x = r + 16 + u32(r + 20);
-    if (b.slice(x, x + 4).asString() !== "EXTH") return null;
-    for (var i = 0, p = x + 12, count = u32(x + 8); i < count && p + 8 <= n; i++) {
+    if (x + 12 > end || b.slice(x, x + 4).asString() !== "EXTH") return null;
+    var exth = u32(x + 4);
+    if (exth < 12 || exth > end - x) return null;
+    for (var i = 0, p = x + 12, count = u32(x + 8); i < count && p + 8 <= x + exth; i++) {
         var type = u32(p), len = u32(p + 4);
-        if (len < 8) break;
-        if (type === 201) {
+        if (len < 8 || len > x + exth - p) break;
+        if (type === 201 && len >= 12) {
             var at = first + u32(p + 8);
-            return at < recs ? new Image(b.slice(rec(at), rec(at + 1))) : null;
+            if (at >= recs) return null;
+            var a = rec(at), z = rec(at + 1);
+            return a >= end && z > a && z <= n ? new Image(b.slice(a, z)) : null;
         }
         p += len;
     }

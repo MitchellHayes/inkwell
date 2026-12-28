@@ -26,7 +26,6 @@
  *        books <file> [title]  open one file, and Back leaves (arXiv uses this) */
 #include "ui.h"
 #include <dirent.h>
-#include <ftw.h>
 #include <pty.h>
 #include <termios.h>
 #include <signal.h>
@@ -34,8 +33,12 @@
 #include <strings.h>
 #include <sys/wait.h>
 
+#ifndef DOCS
 #define DOCS "/mnt/us/documents"
+#endif
+#ifndef STATE_DIR
 #define STATE_DIR "/mnt/us/linux/reader"
+#endif
 #define PAGE_PGM "/tmp/inkwell-page.pgm"
 #define THUMB_PGM "/tmp/inkwell-thumb.pgm"
 #define FOOT 58
@@ -195,17 +198,29 @@ static int read_pgm(const char *path, image *im) {
         int c = fgetc(f);
         if (c == EOF) { fclose(f); return -1; }
         if (c == '#') { while ((c = fgetc(f)) != '\n' && c != EOF) {} continue; }
-        if (c >= '0' && c <= '9') { ungetc(c, f); if (fscanf(f, "%d", &vals[k]) == 1) k++; }
+        if (c >= '0' && c <= '9') {
+            char number[24];
+            ungetc(c, f);
+            if (fscanf(f, "%23[0-9]", number) != 1) { fclose(f); return -1; }
+            unsigned long v = strtoul(number, 0, 10);
+            if (v > 67108864UL) { fclose(f); return -1; }
+            vals[k++] = (int)v;
+        }
     }
     fgetc(f);
     w = vals[0]; h = vals[1]; mx = vals[2];
-    if (w <= 0 || h <= 0 || mx != 255) { fclose(f); return -1; }
-    free(im->px);
-    im->px = malloc((size_t)w * h);
-    im->w = w; im->h = h;
-    size_t got = fread(im->px, 1, (size_t)w * h, f);
+    if (w <= 0 || h <= 0 || mx != 255 || w > 67108864 / h) { fclose(f); return -1; }
+    size_t bytes = (size_t)w * h;
+    struct stat st;
+    if (fstat(fileno(f), &st) || st.st_size < (off_t)bytes) { fclose(f); return -1; }
+    unsigned char *px = malloc(bytes);
+    if (!px) { fclose(f); return -1; }
+    size_t got = fread(px, 1, bytes, f);
     fclose(f);
-    return got == (size_t)w * h ? 0 : -1;
+    if (got != bytes) { free(px); return -1; }
+    free(im->px);
+    im->px = px; im->w = w; im->h = h;
+    return 0;
 }
 
 /* Comics are pictures: their greys are dithered between the panel's 16
@@ -379,12 +394,17 @@ static void mobi_meta(const char *path, char *title, int tn, char *author, int a
     int utf8 = be32(r + 28) == 65001;
     unsigned mlen = be32(r + 20), name = be32(r + 0x54), nlen = be32(r + 0x58);
     if (name < len && nlen <= len - name) mobi_text(r + name, nlen, utf8, title, tn);
-    unsigned x = 16 + mlen;
-    if (!(be32(r + 0x80) & 0x40) || x + 12 > len || memcmp(r + x, "EXTH", 4)) return;
-    unsigned count = be32(r + x + 8), p = x + 12;
-    for (unsigned i = 0; i < count && p + 8 <= len; i++) {
+    if (mlen > len - 28 || !(be32(r + 0x80) & 0x40)) return;
+    size_t x = 16 + (size_t)mlen;
+    if (memcmp(r + x, "EXTH", 4)) return;
+    unsigned exth_len = be32(r + x + 4);
+    if (exth_len < 12) return;
+    size_t end = exth_len > len - x ? len : x + exth_len;
+    unsigned count = be32(r + x + 8);
+    size_t p = x + 12;
+    for (unsigned i = 0; i < count && p + 8 <= end; i++) {
         unsigned type = be32(r + p), rl = be32(r + p + 4);
-        if (rl < 8 || rl > len - p) break;
+        if (rl < 8 || rl > end - p) break;
         /* 100 author, 503 the updated title; a second author is left out */
         if (type == 100 && !author[0]) mobi_text(r + p + 8, rl - 8, utf8, author, an);
         if (type == 503) mobi_text(r + p + 8, rl - 8, utf8, title, tn);
@@ -809,10 +829,12 @@ static int pick(const char *title, item *it, int n, const char *empty, int start
                     if (held && next.type == EV_NONE) {
                         /* the lift that follows is not a tap on what opens next */
                         do next = input_wait(-1); while (next.type != EV_TAP && next.type != EV_POWER);
+                        if (next.type == EV_POWER) { press_off(); sleep_now(); continue; }
                         press_forget();
                         *held = 1;
                         return top + k;
                     }
+                    if (next.type == EV_POWER) { press_off(); sleep_now(); continue; }
                     if (next.type != EV_NONE) e = next;
                 }
             }
@@ -1085,7 +1107,7 @@ static void choose_setting(const setting *s) {
         it[v].value = v;
     }
     *s->value = was;
-    int k = pick(s->label, it, s->count, "", was, 0);
+    int k = pick(s->label, it, s->count, "", was, 0, 0);
     if (k >= 0) *s->value = k;
     free(it);
 }
@@ -1677,15 +1699,15 @@ static void scan(const char *dir, int depth) {
     if (!d) return;
     struct dirent *de;
     while ((de = readdir(d)) && nlib < 400) {
-        if (de->d_name[0] == '.') continue;
+        if (de->d_name[0] == '.' || strpbrk(de->d_name, "\t\r\n")) continue;
         char p[512];
-        snprintf(p, sizeof p, "%s/%s", dir, de->d_name);
+        if (snprintf(p, sizeof p, "%s/%s", dir, de->d_name) >= (int)sizeof p) continue;
         struct stat st;
-        if (stat(p, &st)) continue;
+        if (lstat(p, &st)) continue;
         if (S_ISDIR(st.st_mode)) {
             size_t l = strlen(de->d_name);
             if (depth < 2 && !(l > 4 && !strcmp(de->d_name + l - 4, ".sdr"))) scan(p, depth + 1);
-        } else if (supported(de->d_name)) {
+        } else if (S_ISREG(st.st_mode) && supported(de->d_name)) {
             entry *e = &lib[nlib++];
             memset(e, 0, sizeof *e);
             snprintf(e->path, sizeof e->path, "%s", p);
@@ -1693,12 +1715,14 @@ static void scan(const char *dir, int depth) {
             load_state(p, &e->b);
             /* the book's own title over its file name, once it was read */
             char title[200], author[120];
-            if (book_meta(p, title, sizeof title, author, sizeof author) && !reading_shown) {
-                toast("Reading book details...");
-                reading_shown = 1;
+            if (book_meta(p, title, sizeof title, author, sizeof author)) {
+                char cover[600];
+                state_path(p, ".cover", cover, sizeof cover);
+                unlink(cover); /* replacement with an older mtime can also invalidate a cover */
+                if (!reading_shown) { toast("Reading book details..."); reading_shown = 1; }
             }
             if (title[0]) snprintf(e->b.title, sizeof e->b.title, "%s", title);
-            if (!e->b.author[0]) snprintf(e->b.author, sizeof e->b.author, "%s", author);
+            if (author[0]) snprintf(e->b.author, sizeof e->b.author, "%s", author);
             if (!strcasecmp(e->b.author, "Unknown")) e->b.author[0] = 0; /* calibre's word for none */
             if (!e->b.title[0]) file_title(p, e->b.title, sizeof e->b.title);
         }
@@ -1744,7 +1768,9 @@ static void cover_make(int book) {
     mkdir(STATE_DIR, 0755);
     state_path(lib[book].path, ".cover", p, sizeof p);
     snprintf(tmp, sizeof tmp, "%s.part", p);
-    int ok = !(dot && !strcasecmp(dot, ".txt")) && /* a text file's first page is only text */
+    struct stat st;
+    int large_mobi = dot && !strcasecmp(dot, ".mobi") && !stat(lib[book].path, &st) && st.st_size > 64L * 1024 * 1024;
+    int ok = !large_mobi && !(dot && !strcasecmp(dot, ".txt")) && /* text or an oversized MOBI gets a card */
              ask(r, sizeof r, "cover\t%s\t%d\t%d\t%s", lib[book].path, COVER_W, COVER_H, tmp);
     if (ok && !rename(tmp, p)) return;
     unlink(tmp);
@@ -1810,29 +1836,22 @@ static void cover_tile(int book, rect r) {
     text(&f_ui, px - 2, x, y + g.ch + 14 + px, fit, 0x60);
 }
 
-static int remove_entry(const char *p, const struct stat *st, int type, struct FTW *ftw) {
-    (void)st, (void)type, (void)ftw;
-    return remove(p);
-}
-
-/* Deletes a book from documents with what Books and the Kindle keep about
- * it: its state, details, highlights and cover in STATE_DIR, and the Kindle's
- * <name>.sdr folder beside it. Returns 0 when the book file is gone. */
+/* Deletes the selected book and its Inkwell state, details, highlights and
+ * cover. Other readers' sidecar folders can be shared across books. */
 static int delete_book(const char *path) {
     if (strncmp(path, DOCS "/", sizeof DOCS) || strstr(path, "/../")) return -1; /* only what the scan found */
-    if (unlink(path) && errno != ENOENT) return -1;
+    struct stat st;
+    if (lstat(path, &st) || !S_ISREG(st.st_mode)) return -1;
+    char *base = realpath(DOCS, 0), *resolved = realpath(path, 0);
+    size_t n = base ? strlen(base) : 0;
+    int inside = base && resolved && !strncmp(resolved, base, n) && resolved[n] == '/';
+    free(base); free(resolved);
+    if (!inside || unlink(path)) return -1;
     static const char *const exts[] = {".txt", ".meta", ".notes", ".cover"};
     char p[600];
     for (int i = 0; i < COUNT(exts); i++) {
         state_path(path, exts[i], p, sizeof p);
         unlink(p);
-    }
-    snprintf(p, sizeof p, "%s", path);
-    char *dot = strrchr(p, '.'), *slash = strrchr(p, '/');
-    struct stat st;
-    if (dot && dot > slash && (size_t)(dot - p) + 5 < sizeof p) {
-        strcpy(dot, ".sdr");
-        if (!lstat(p, &st) && S_ISDIR(st.st_mode)) nftw(p, remove_entry, 8, FTW_DEPTH | FTW_PHYS);
     }
     return 0;
 }
@@ -1880,10 +1899,9 @@ static int book_details(const entry *e) {
             if (hit(back_btn, ev.x, ev.y)) return 0;
             if (hit(open_b, ev.x, ev.y)) return 1;
             if (!hit(del_b, ev.x, ev.y)) continue;
-            char msg[260];
+            char msg[600];
             /* the file, not the title: two books can share a title */
-            const char *base = strrchr(e->path, '/');
-            snprintf(msg, sizeof msg, "Delete %s?", base ? base + 1 : e->path);
+            snprintf(msg, sizeof msg, "Delete %s and its Inkwell reading data?", e->path + sizeof DOCS);
             if (confirm("Delete book", msg, "Delete")) {
                 if (delete_book(e->path)) { toast("The book could not be deleted."); sleep(2); break; }
                 return -1;
