@@ -54,15 +54,17 @@ static const int DICT_SIZES[] = {26, 30, 34, 38, 44, 52};
 /* The library's order and look. */
 static const char *const SORTS[] = {"Last read", "Title", "Author", "Newest file"};
 static const char *const VIEWS[] = {"List", "Covers"};
+/* Folders: each first-level folder in documents as one row, or none. */
+static const char *const FOLDERS[] = {"Off", "Show"};
 /* The covers grid, columns by rows. */
 static const struct { const char *name; int cols, rows; } GRIDS[] = {{"2 x 2", 2, 2}, {"3 x 2", 3, 2}, {"3 x 3", 3, 3}, {"4 x 3", 4, 3}};
 
 /* size, turn and comic are what a book gets the first time it opens; after
  * that it keeps its own. size 3 is 30, Books' size before these settings,
  * and dict_size 1 is 30 in Inter, the card's text before them. sort and
- * view are the library's. */
-static struct { int font, spacing, margins, justify, weight, flash, size, turn, comic, dict_size, dict_font, sort, view, grid; } style = {
-    0, 0, 1, 0, 0, 0, 3, 0, 0, 1, 0, 0, 0, 3};
+ * view (and grid and folders) are the library's. */
+static struct { int font, spacing, margins, justify, weight, flash, size, turn, comic, dict_size, dict_font, sort, view, grid, folders; } style = {
+    0, 0, 1, 0, 0, 0, 3, 0, 0, 1, 0, 0, 0, 3, 0};
 
 /* Adds a font file to a family: the one named, or else the name before the
  * first dash. The style is what follows the dash, so Literata-BoldItalic.ttf
@@ -159,9 +161,9 @@ static void settings_save(void) {
     FILE *f = save_begin(SETTINGS);
     if (!f) return;
     fprintf(f, "font %s\nspacing %d\nmargins %d\njustify %d\nweight %d\nflash %d\nem %d\nturn %d\ncomic %d\ndict_size %d\ndict_font %s\n"
-            "sort %d\nview %d\ngrid %d\n",
+            "sort %d\nview %d\ngrid %d\nfolders %d\n",
             fonts[style.font].name, style.spacing, style.margins, style.justify, style.weight, FLASHES[style.flash], EMS[style.size], style.turn,
-            COMIC_VIEWS[style.comic].mode, DICT_SIZES[style.dict_size], fonts[DICT_FONT0 + style.dict_font].name, style.sort, style.view, style.grid);
+            COMIC_VIEWS[style.comic].mode, DICT_SIZES[style.dict_size], fonts[DICT_FONT0 + style.dict_font].name, style.sort, style.view, style.grid, style.folders);
     save_end(f, SETTINGS, 0);
 }
 
@@ -189,6 +191,7 @@ static void settings_load(const char *path) {
         else if (!strcmp(line, "sort") && k >= 0 && k < COUNT(SORTS)) style.sort = k;
         else if (!strcmp(line, "view") && k >= 0 && k < COUNT(VIEWS)) style.view = k;
         else if (!strcmp(line, "grid") && k >= 0 && k < COUNT(GRIDS)) style.grid = k;
+        else if (!strcmp(line, "folders") && k >= 0 && k < COUNT(FOLDERS)) style.folders = k;
         else if (!strcmp(line, "dict_font")) { for (int i = DICT_FONT0; i < nfonts; i++) if (!strcmp(fonts[i].name, v)) style.dict_font = i - DICT_FONT0; }
     }
     if (f) fclose(f);

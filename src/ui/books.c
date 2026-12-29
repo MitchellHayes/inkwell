@@ -724,7 +724,8 @@ typedef struct { char label[220], sub[120]; int value, depth; char note[120]; } 
 /* What pick() shows besides the list: the gear, Sort and Search buttons
  * in the header, and the library's books as covers in a grid. */
 enum { PICK_GEAR = 1, PICK_SORT = 2, PICK_COVERS = 4, PICK_SEARCH = 8 };
-/* In the library, below: an item's value is its book in lib. */
+/* In the library, below: an item's value is its book in lib, or for a
+ * folder -1 - its place in shelf. */
 static void cover_tile(int book, rect r);
 static int cover_missing(int book);
 static void cover_make(int book);
@@ -1086,6 +1087,7 @@ static void setting_text(const setting *s, char *out, int n) {
     else if (s->value == &style.sort) snprintf(out, n, "%s", SORTS[v]);
     else if (s->value == &style.view) snprintf(out, n, "%s", VIEWS[v]);
     else if (s->value == &style.grid) snprintf(out, n, "%s", GRIDS[v].name);
+    else if (s->value == &style.folders) snprintf(out, n, "%s", FOLDERS[v]);
     else if (s->value == &style.dict_font) snprintf(out, n, "%s", fonts[DICT_FONT0 + v].name);
     else if (s->value == &style.flash) {
         int saved = flash_pages, every;
@@ -1760,6 +1762,7 @@ static void book_sub(const entry *e, char *out, int n) {
  * <id>.cover (a grey PGM). An empty file says the book has none to show. */
 
 static int cover_missing(int book) {
+    if (book < 0) return 0; /* a folder */
     char p[600];
     struct stat bs, cs;
     state_path(lib[book].path, ".cover", p, sizeof p);
@@ -1814,9 +1817,30 @@ static rect blit_shrunk(const image *im, int x, int y, int w, int h) {
 
 /* One book in the covers grid: its cover, or a card with its title and
  * author, then the title and progress under it. */
+/* A first-level folder in documents, shown as one item when Folders is on. */
+typedef struct { char name[200]; int count; } folder_row;
+static folder_row shelf[400];
+static int nshelf;
+
+/* A folder in the covers grid: a card on a second card, with its name. */
+static void shelf_tile(const folder_row *f, grid g, rect r) {
+    int x = r.x + 12, y = r.y + 4, w = g.cw - 10, h = g.ch - 10, px = g.cw >= 280 ? 30 : 24;
+    char fit[240];
+    frame(x + 10, y + 10, w, h, 2, 0x80);
+    fill(x, y, w, h, WHITE);
+    frame(x, y, w, h, 2, BLACK);
+    card_ctx c = {x + 16, y + 20, 0};
+    text_wrap(&f_ui_bold, 28, f->name, w - 32, cover_card_line, &c);
+    text_fit(&f_ui_bold, px, f->name, g.cw, fit, sizeof fit);
+    text(&f_ui_bold, px, x, y + g.ch + 8, fit, BLACK);
+    snprintf(fit, sizeof fit, f->count == 1 ? "1 book" : "%d books", f->count);
+    text(&f_ui, px - 2, x, y + g.ch + 14 + px, fit, 0x60);
+}
+
 static void cover_tile(int book, rect r) {
-    const entry *e = &lib[book];
     grid g = grid_now();
+    if (book < 0) { shelf_tile(&shelf[-1 - book], g, r); return; }
+    const entry *e = &lib[book];
     int x = r.x + 12, y = r.y + 4, px = g.cw >= 280 ? 30 : 24;
     char p[600], fit[240];
     image im = {0, 0, 0};
@@ -1915,29 +1939,63 @@ static int book_details(const entry *e) {
     }
 }
 
+static int shelf_cmp(const void *a, const void *b) { return strcasecmp(((const folder_row *)a)->name, ((const folder_row *)b)->name); }
+
+/* The first folder of a book's path inside documents, or "" when the book
+ * is at the top. */
+static void shelf_name(const entry *e, char *out, int n) {
+    const char *rel = e->path + sizeof DOCS, *slash = strchr(rel, '/');
+    snprintf(out, n, "%.*s", slash ? (int)(slash - rel) : 0, rel);
+}
+
 static void library(void) {
     static item it[400];
     char query[100] = "", title[120]; /* while query is set, only the books it finds are shown */
-    int at = -1; /* the book last held, to come back to its page */
+    char folder[200] = "";            /* the folder open, with Folders on */
+    int at = -1;                      /* the book last held, to come back to its page */
+    int folder_at = -1;               /* the open folder's place in the library */
     for (;;) {
         nlib = reading_shown = 0;
         scan(DOCS, 0);
         qsort(lib, nlib, sizeof *lib, lib_cmp);
-        int n = 0;
+        int shelves = style.folders && !query[0] && !folder[0], n = 0;
+        char name[200];
+        nshelf = 0;
+        for (int i = 0; shelves && i < nlib; i++) {
+            shelf_name(&lib[i], name, sizeof name);
+            if (!name[0]) continue;
+            int f = 0;
+            while (f < nshelf && strcmp(shelf[f].name, name)) f++;
+            if (f == nshelf) { snprintf(shelf[nshelf].name, sizeof shelf[0].name, "%s", name); shelf[nshelf++].count = 0; }
+            shelf[f].count++;
+        }
+        qsort(shelf, nshelf, sizeof *shelf, shelf_cmp);
+        for (int f = 0; f < nshelf; f++) {
+            snprintf(it[n].label, sizeof it[n].label, "%s", shelf[f].name);
+            snprintf(it[n].note, sizeof it[n].note, shelf[f].count == 1 ? "1 book" : "%d books", shelf[f].count);
+            snprintf(it[n].sub, sizeof it[n].sub, "Folder");
+            it[n].value = -1 - f;
+            it[n++].depth = 0;
+        }
         for (int i = 0; i < nlib; i++) {
-            if (query[0] && !search_match(query, lib[i].b.title, lib[i].b.author, lib[i].path + sizeof DOCS)) continue;
+            if (query[0]) {
+                if (!search_match(query, lib[i].b.title, lib[i].b.author, lib[i].path + sizeof DOCS)) continue;
+            } else if (style.folders) {
+                shelf_name(&lib[i], name, sizeof name);
+                if (strcmp(name, folder)) continue; /* the top shows loose books; a folder, its own */
+            }
             snprintf(it[n].label, sizeof it[n].label, "%s", lib[i].b.title);
             snprintf(it[n].note, sizeof it[n].note, "%s", lib[i].b.author);
             book_sub(&lib[i], it[n].sub, sizeof it[n].sub);
             it[n].value = i;
             it[n++].depth = 0;
         }
+        if (folder[0] && !query[0] && !n) { folder[0] = 0; at = folder_at; continue; } /* its last book was deleted */
         if (at >= n) at = n - 1;
-        if (query[0]) {
-            char fit[100];
-            text_fit(&f_serif_bold, 76, query, 330, fit, sizeof fit); /* the title ends before the search button */
-            snprintf(title, sizeof title, "\"%s\"", fit);
-        } else snprintf(title, sizeof title, "Books");
+        const char *head = query[0] ? query : folder[0] ? folder : "Books";
+        char fit[100];
+        text_fit(&f_serif_bold, 76, head, query[0] ? 330 : 400, fit, sizeof fit); /* it ends before the search button */
+        snprintf(title, sizeof title, query[0] ? "\"%s\"" : "%s", fit);
         int flags = PICK_GEAR | PICK_SORT | PICK_SEARCH | (style.view ? PICK_COVERS : 0);
         int held, k = pick(title, it, n, query[0] ? "No book has all of these words. Tap the magnifier to search again."
                                                   : "Copy EPUB, PDF or text files into documents.", at, flags, &held);
@@ -1945,9 +2003,10 @@ static void library(void) {
         if (k == -2) { library_settings(); continue; }
         if (k == -3) {
             setting rows[] = {{"Sort by", &style.sort, COUNT(SORTS)}, {"View", &style.view, COUNT(VIEWS)},
-                              {"Grid", &style.grid, COUNT(GRIDS)}};
-            edit_settings("Sort", rows, 3, "Grid is columns by rows.", 0, 0);
+                              {"Grid", &style.grid, COUNT(GRIDS)}, {"Folders", &style.folders, COUNT(FOLDERS)}};
+            edit_settings("Sort", rows, 4, "Grid is columns by rows. Folders: one item per folder.", 0, 0);
             settings_save();
+            if (!style.folders) folder[0] = 0;
             continue;
         }
         if (k == -4) {
@@ -1959,8 +2018,14 @@ static void library(void) {
             }
             continue;
         }
-        if (k == -1 && query[0]) { query[0] = 0; continue; } /* Back from results is the whole library */
+        if (k == -1 && query[0]) { query[0] = 0; continue; } /* Back from results is the library, or the folder */
+        if (k == -1 && folder[0]) { folder[0] = 0; at = folder_at; continue; }
         if (k < 0) return;
+        if (it[k].value < 0) { /* a folder: a tap or a hold opens it */
+            snprintf(folder, sizeof folder, "%s", shelf[-1 - it[k].value].name);
+            folder_at = k;
+            continue;
+        }
         entry *e = &lib[it[k].value];
         if (held) {
             at = k;
