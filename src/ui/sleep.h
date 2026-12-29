@@ -304,17 +304,18 @@ static int wlan(const char *arg) {
 #ifndef BLUETOOTH
 #define BLUETOOTH "/usr/local/apps/bluetooth/bt"
 #endif
-static void bluetooth(const char *arg) {
-    if (access(BLUETOOTH, X_OK)) return;
+static int bluetooth(const char *arg) {
+    if (!board_pw4() || access(BLUETOOTH, X_OK)) return 1;
     pid_t pid = fork();
     if (pid == 0) {
         int null = open("/dev/null", O_RDWR);
         dup2(null, 0); dup2(null, 1); dup2(null, 2);
         for (int fd = 3; fd < 256; fd++) close(fd);
-        execl(BLUETOOTH, "bt", arg, (char *)0);
+        execlp("timeout", "timeout", "-k", "2", "15", BLUETOOTH, arg, (char *)0);
         _exit(127);
     }
-    if (pid > 0) waitpid(pid, 0, 0);
+    int status;
+    return pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 static int stay_awake(void) {
@@ -425,8 +426,9 @@ static void sleep_panel(void) {
     if (!drew) refresh_all();
     else if (awake) refresh(0, H - 110, W, 80, WF_GC16, 0, 1);
     sync();
-    bluetooth("sleep"); /* once the sleep screen is up, as it takes a moment */
-    int woke = awake && wait_for_power(AWAKE_SECS * 1000L);
+    int bt_ok = bluetooth("sleep");
+    if (!bt_ok) fprintf(stderr, "sleep: Bluetooth shutdown failed; skipping suspend\n");
+    int woke = !bt_ok ? (keys ? wait_for_power(-1) : 1) : awake && wait_for_power(AWAKE_SECS * 1000L);
     while (!woke) {
         /* The cover may have reopened while drawing or syncing. */
         if (cover_event() == COVER_OPENED) break;
