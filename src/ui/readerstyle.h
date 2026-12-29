@@ -203,4 +203,46 @@ static void ink_set(float gamma) {
     for (int v = 0; v < 256; v++) ink[v] = (unsigned char)(255 * powf(v / 255.0f, gamma) + 0.5f);
 }
 
+/* ---- library search ---- */
+
+/* s in lower case for a search, with Latin letters that carry accents,
+ * Vietnamese ones too, as their plain letter: the keyboard has no accents.
+ * Combining marks are dropped; other characters are kept as they are. */
+static void search_fold(const char *s, char *out, int n) {
+    static const char latin1[] = "aaaaaaaceeeeiiiidnooooo.ouuuuytsaaaaaaaceeeeiiiidnooooo.ouuuuyty"; /* U+00C0.., '.' kept */
+    static const char ext_a[] = "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkkllllllllll"
+                                "nnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs"; /* U+0100.. */
+    int o = 0;
+    for (const unsigned char *p = (const unsigned char *)s; *p && o < n - 5;) {
+        const unsigned char *start = p;
+        unsigned c = *p++, more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+        if (more) c &= 0x3F >> more;
+        for (; more && (*p & 0xC0) == 0x80; more--) c = c << 6 | (*p++ & 0x3F);
+        if (more) continue; /* a broken sequence */
+        char k = 0;
+        if (c < 0x80) k = (char)tolower((int)c);
+        else if (c >= 0xC0 && c <= 0xFF) k = latin1[c - 0xC0];
+        else if (c >= 0x100 && c <= 0x17F) k = ext_a[c - 0x100];
+        else if (c == 0x1A0 || c == 0x1A1) k = 'o';
+        else if (c == 0x1AF || c == 0x1B0) k = 'u';
+        else if (c >= 0x1EA0 && c <= 0x1EF9) /* Vietnamese, in runs by letter */
+            k = c < 0x1EB8 ? 'a' : c < 0x1EC8 ? 'e' : c < 0x1ECC ? 'i' : c < 0x1EE4 ? 'o' : c < 0x1EF2 ? 'u' : 'y';
+        else if (c >= 0x300 && c <= 0x36F) continue;
+        if (k && k != '.') out[o++] = k;
+        else { memcpy(out + o, start, p - start); o += p - start; }
+    }
+    out[o] = 0;
+}
+
+/* 1 when every word of query is in the title, the author or the path. */
+static int search_match(const char *query, const char *title, const char *author, const char *path) {
+    char all[1000], hay[1000], q[200], *save;
+    snprintf(all, sizeof all, "%s\n%s\n%s", title, author, path); /* a word can't run across two */
+    search_fold(all, hay, sizeof hay);
+    search_fold(query, q, sizeof q);
+    for (char *w = strtok_r(q, " ", &save); w; w = strtok_r(0, " ", &save))
+        if (!strstr(hay, w)) return 0;
+    return 1;
+}
+
 #endif
