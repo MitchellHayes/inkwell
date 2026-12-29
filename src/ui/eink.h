@@ -747,7 +747,16 @@ static void input_drain(void) {
     evq_head = evq_tail = 0;
 }
 
-static void input_read(void) { input_events(0); }
+static void input_read(void) {
+    if (cover_event() == COVER_CLOSED) {
+        /* Power exits some apps. Sleep in place instead. The lock
+         * screen and Dashboard handle sleep themselves. */
+        if (idle_hook) { idle_hook(); idle_touch(); }
+        else evq_push((event){EV_POWER, 0, 0, 0, 0});
+        return;
+    }
+    input_events(0);
+}
 
 /* 1 when either power key device reports a press. If both report the same
  * press, the second within half a second is dropped. */
@@ -811,16 +820,7 @@ static event input_wait(int timeout_ms) {
         if (left < 0) left = 0;
         int step = left > 60000 ? 60000 : (int)left;
         struct pollfd p[4] = {{touchfd, POLLIN, 0}, {keyfd, POLLIN, 0}, {keyfd2, POLLIN, 0}, {coverfd, POLLIN, 0}};
-        if (poll(p, 4, step) > 0) {
-            if (p[3].revents && cover_event() == COVER_CLOSED) {
-                /* Power exits some apps. Sleep in place instead. The lock
-                 * screen and Dashboard handle sleep themselves. */
-                if (idle_hook) idle_hook();
-                else evq_push((event){EV_POWER, 0, 0, 0, 0});
-                continue;
-            }
-            if (p[0].revents || p[1].revents || p[2].revents) { input_read(); continue; }
-        }
+        if (poll(p, 4, step) > 0) { input_read(); continue; }
         idle_check();
     }
     if (evq_head == evq_tail) return (event){EV_NONE, 0, 0, 0, 0};
