@@ -280,6 +280,40 @@ static int flash_every(void) {
     return every;
 }
 
+/* key = yes (or 1) in display.conf; dflt when the key or the file is missing */
+static int display_conf_yes(const char *key, int dflt) {
+    FILE *f = fopen(DISPLAY_CONF, "r");
+    char line[128], k[48], val[16];
+    int r = dflt;
+    while (f && fgets(line, sizeof line, f))
+        if (sscanf(line, " %47[a-z_] = %15s", k, val) == 2 && !strcmp(k, key)) r = !strcmp(val, "yes") || !strcmp(val, "1");
+    if (f) fclose(f);
+    return r;
+}
+
+/* refresh_log = yes in display.conf appends one line per screen update to
+ * /tmp/refresh.log, so a ghost can be matched to the update that left it:
+ * time in ms, app, why, region, waveform asked for -> sent, full or partial.
+ * It holds no text from the screen. Past 256 KB it moves to refresh.log.old
+ * and starts again, so the two files never pass 512 KB of RAM in /tmp. */
+#define REFRESH_LOG "/tmp/refresh.log"
+#define REFRESH_LOG_MAX (256 * 1024)
+static void refresh_log(const char *why, int x, int y, int w, int h, int wf, int full) {
+    static int on = -1;
+    if (on < 0) on = display_conf_yes("refresh_log", 0);
+    if (!on) return;
+    FILE *f = fopen(REFRESH_LOG, "a");
+    if (f && fseek(f, 0, SEEK_END) == 0 && ftell(f) >= REFRESH_LOG_MAX) {
+        fclose(f);
+        rename(REFRESH_LOG, REFRESH_LOG ".old");
+        f = fopen(REFRESH_LOG, "a");
+    }
+    if (!f) return;
+    fprintf(f, "%ld %s %s %dx%d+%d+%d wf %d->%u %s\n", mono_ms(), app_name(), why, w, h, x, y, wf,
+            wf_board(wf, full), full ? "full" : "partial");
+    fclose(f);
+}
+
 /* full=1 flashes the panel and clears ghosting, full=0 changes only what
  * changed. Drawing can carry on straight away, and wait is almost never
  * needed (but see wait_last_update).
@@ -312,10 +346,14 @@ static void refresh(int x, int y, int w, int h, int wf, int full, int wait) {
     }
     int big = w * h >= W * H / 2, first = first_page_pending && big;
     if (first) first_page_pending = 0;
+    const char *why = full ? "full" : "partial"; /* for refresh_log */
     if (advanced_display()) {
         if (!full && !first) pages_since_flash += (float)w * h / (W * H);
         if (full || first || (big && (wf == WF_GC16 || wf == WF_GL16) && pages_since_flash >= flash_every())) {
-            if (!full) { x = y = 0; w = panel_w(); h = panel_h(); wf = WF_GC16; full = 1; }
+            if (!full) {
+                why = first ? "first-page" : "periodic";
+                x = y = 0; w = panel_w(); h = panel_h(); wf = WF_GC16; full = 1;
+            }
             pages_since_flash = 0;
         }
     }
@@ -327,6 +365,7 @@ static void refresh(int x, int y, int w, int h, int wf, int full, int wait) {
      * so the two can't collide; 1 s covers the slowest waveform */
     if (big && board_pw4() && last_mk && mono_ms() - last_mk_ms < 1000) wait_last_update();
     if (screen_turned) canvas_copy(x, y, w, h); /* after the wait, for the same reason */
+    refresh_log(why, x, y, w, h, wf, full);
     unsigned mk = send_update(x, y, w, h, wf, full);
     if (mk) { last_mk = mk; last_mk_ms = mono_ms(); }
     if (!mk) {
