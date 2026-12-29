@@ -140,7 +140,9 @@ tp2 = b"\x7fELF touchpad v2"
 put(DL + "/touchpad2", tp2)
 put(R + "/etc/own/catalog", (catalog("c2", {"tp": tp_manifest(
     "2", files=[("/usr/local/apps/tp/touchpad", "755", tp2, "touchpad2")], home="Touch|touchpad|/usr/local/apps/tp/touchpad --v2")}) + "\n").encode())
+os.makedirs(R + "/usr/local/apps/tp/runtime/mount")
 rc, out = run("update", "tp", "--yes")
+check(os.path.isdir(R + "/usr/local/apps/tp/runtime/mount"), "update preserves runtime-created directories")
 check(rc == 0 and rd("/usr/local/apps/tp/touchpad") == tp2 and not os.path.exists(R + "/usr/local/apps/tp/usb-hid"),
       "update replaces a changed file and deletes a dropped one")
 check(rd("/etc/own/apps").decode() == HOME + "Touch|touchpad|/usr/local/apps/tp/touchpad --v2\n", "update swaps the home line")
@@ -150,6 +152,7 @@ put(R + "/usr/local/apps/tp/notes.txt", b"the owner's")
 rc, out = run("remove", "tp")
 check(rc == 0 and not os.path.exists(R + "/usr/local/apps/tp/touchpad") and rd("/usr/local/apps/tp/notes.txt") == b"the owner's",
       "remove keeps a file the app's folder got later")
+check(os.path.isdir(R + "/usr/local/apps/tp/runtime/mount"), "remove preserves runtime-created directories")
 check(rd("/etc/own/apps").decode() == HOME and not os.path.exists(R + "/etc/own/installed/tp"),
       "remove takes back only its home line and its record")
 
