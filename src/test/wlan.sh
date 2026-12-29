@@ -57,6 +57,7 @@ up() {
     rm -f "$W/log"
 }
 
+echo "500.00 1.0" > "$W/proc/uptime"
 # PW4, at boot: boot.sh has loaded the driver, so up only starts the daemons.
 printf 'fsl,imx6sll\0' > "$W/compatible"
 mkdir "$W/net/wlan0"; echo "bcmdhd 1 0" > "$W/modules"
@@ -88,6 +89,40 @@ up
 [ "$(cat "$W/calls")" = "kindle modprobe -r bcmdhd
 kindle modprobe bcmdhd iface_name=wlan0 firmware_path=/opt/brcm_4343w/wifi/firmware/fw_bcmdhd_sr.bin nvram_path=/opt/brcm_4343w/wifi/nvram/nvram_wfo.txt" ] || fail "wrong driver commands without platform_variables"
 mv "$W/pv.off" "$W/pv"
+rm "$W/calls"
+
+# Waking restarts wifi-auto's count, however long the sleep was.
+sh "$W/wlan" down
+echo "9000.00 1.0" > "$W/proc/uptime"
+up
+[ "$(cat "$W/run/wifi-auto.used")" = 9000 ] || fail "the time asleep counts as unused"
+rm "$W/calls"
+
+# An app that reads what "need" prints must see its end, daemons or not.
+sh "$W/wlan" down
+rm -f "$W/log" "$W/run/wlan.asleep"
+timeout 10 sh -c '{ sh "$1" need 7>&1; } | cat' app "$W/wlan" || fail "the daemons keep the caller's pipe open"
+for i in 1 2 3 4 5 6 7 8 9 10; do grep -q 'wlan up$' "$W/log" 2>/dev/null && break; sleep 0.5; done
+rm -f "$W/calls" "$W/log"
+
+# Off while awake: need brings it back, and is refused between a sleep's down and up.
+sh "$W/wlan" idle || fail "idle failed"
+[ ! -d "$W/net/wlan0" ] || fail "idle left Wi-Fi up"
+sh "$W/wlan" need
+for i in 1 2 3 4 5 6 7 8 9 10; do grep -q 'wlan up$' "$W/log" 2>/dev/null && break; sleep 0.5; done
+[ -d "$W/net/wlan0" ] || fail "need did not bring Wi-Fi back"
+sh "$W/wlan" down
+if sh "$W/wlan" need; then fail "need loaded the driver during a sleep"; fi
+[ ! -d "$W/net/wlan0" ] && [ ! -d "$W/run/wlan.lock" ] || fail "a refused need left something behind"
+# An app killed between down and up must not leave Wi-Fi blocked.
+up; rm -f "$W/calls"
+sh -c 'sh "$1" down; :' app "$W/wlan"
+rm -f "$W/log"
+sh "$W/wlan" need || fail "a sleep whose app died still blocks Wi-Fi"
+for i in 1 2 3 4 5 6 7 8 9 10; do grep -q 'wlan up$' "$W/log" 2>/dev/null && break; sleep 0.5; done
+[ -d "$W/net/wlan0" ] || fail "need did not bring Wi-Fi back after a dead sleep"
+rm -f "$W/log"
+up
 rm "$W/calls"
 
 # PW3: the helper must leave the network alone, including the daemons.

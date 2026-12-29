@@ -715,16 +715,30 @@ static int want_moves;
 static int coalesce_moves; /* opt in only for gestures that need the latest sample */
 
 /* Idle sleep. ui.h points idle_hook at a function that shows the sleep
- * screen and suspends, so every app sleeps after IDLE_SECS without a touch.
+ * screen and suspends, so every app sleeps after IDLE_SECS without a touch,
+ * or on a PW4's battery IDLE_SECS_BATTERY.
  * Apps that are busy without touches (a terminal printing, Quill writing)
  * call idle_touch() to stay awake. */
 #define IDLE_SECS (15 * 60)
+#define IDLE_SECS_BATTERY (5 * 60)
 static time_t last_input;
 static void (*idle_hook)(void);
 static void idle_touch(void) { last_input = time(0); }
 static void idle_check(void) {
     if (!last_input) idle_touch();
-    if (idle_hook && time(0) - last_input >= IDLE_SECS) { idle_hook(); idle_touch(); }
+    static int charging;
+    long idle = (long)(time(0) - last_input);
+    if (!idle_hook || idle < (board_pw4() ? IDLE_SECS_BATTERY : IDLE_SECS)) return;
+    if (idle < IDLE_SECS && on_charger()) { charging = 1; return; }
+    if (idle < IDLE_SECS && charging) {
+        /* Just unplugged, perhaps in someone's hand: the time starts over. */
+        charging = 0;
+        idle_touch();
+        return;
+    }
+    charging = 0;
+    idle_hook();
+    idle_touch();
 }
 
 static void evq_add(event e) {

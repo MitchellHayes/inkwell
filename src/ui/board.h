@@ -84,6 +84,18 @@ static void battery_status(char *out, int n) {
     else snprintf(out, n, "Discharging");
 }
 
+/* 1 while the cable powers the Kindle, even once the battery is full. */
+#ifndef CHARGER_ONLINE
+#define CHARGER_ONLINE "/sys/class/power_supply/bd71827_ac/online"
+#endif
+static int on_charger(void) {
+    char s[24];
+    board_read(CHARGER_ONLINE, s, sizeof s);
+    if (s[0]) return s[0] == '1';
+    battery_status(s, sizeof s);
+    return !strcmp(s, "Charging") || !strcmp(s, "Full");
+}
+
 static void battery_cycles(char *out, int n) {
     board_read(BATTERY_FILE("cycle_count"), out, n);
     if (!out[0]) board_read(BATTERY_FILE("battery_cycle"), out, n);
