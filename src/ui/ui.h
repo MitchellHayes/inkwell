@@ -273,9 +273,8 @@ static void field_draw(editor *ed, int secret, int shown) {
 static int text_entry_run(const char *title, const char *prompt, char *buf, int n, int secret) {
     const rect show_btn = {W - MARGIN - 200, FIELD_Y + FIELD_H + 28, 200, 80};
     const rect field = {MARGIN, FIELD_Y, W - 2 * MARGIN, FIELD_H};
-    static editor ed;
+    editor ed;
     int shown = 0, dirty = 0, stale = 0; /* stale: changed, and not drawn yet */
-    edit_end(&ed);
     edit_begin(&ed, buf, n, 0);
     kb_shift = kb_sym = 0;
 page:
@@ -316,6 +315,7 @@ page:
         if (e.type == EV_KEYPRESS ? e.x == HK_ESC : hit(back_btn, e.x, e.y)) {
             press_forget();
             if (advanced_display()) screen_taken_back();
+            edit_end(&ed);
             return 0;
         }
         if (e.type == EV_TAP && keyboards() && hit(field, e.x, e.y)) { kb_forced = !kb_forced; dirty = 0; press_forget(); goto page; }
@@ -329,7 +329,11 @@ page:
         }
         int c = e.type == EV_KEYPRESS ? e.x : kb_visible() ? kb_tap(e.x, e.y) : K_NONE;
         if (c == K_NONE) continue;
-        if (c == K_ENTER || c == HK_ENTER) { if (advanced_display()) screen_taken_back(); return 1; }
+        if (c == K_ENTER || c == HK_ENTER) {
+            if (advanced_display()) screen_taken_back();
+            edit_end(&ed);
+            return 1;
+        }
         if (edit_key(&ed, c == K_BACK ? HK_BACK : c, e.type == EV_KEYPRESS ? e.y : 0, secret)) dirty = stale = 1;
     }
 }

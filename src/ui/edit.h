@@ -135,13 +135,21 @@ static int edit_move(editor *e, int to, int select) {
 static int clip_get(char *out, int max, int lines) {
     int fd = open(CLIPBOARD, O_RDONLY | O_CLOEXEC), n = 0, k;
     char b[1024];
-    while (fd >= 0 && (k = read(fd, b, sizeof b)) > 0)
+    while (fd >= 0 && n < max && (k = read(fd, b, sizeof b)) > 0)
         for (int i = 0; i < k && n < max; i++) {
             unsigned char c = b[i];
             if (c == '\t' || (c == '\n' && !lines)) c = ' ';
             if ((c >= ' ' && c != 127) || c == '\n') out[n++] = c;
         }
     if (fd >= 0) close(fd);
+    /* A bounded clipboard may end halfway through a UTF-8 character. */
+    if (n > 0) {
+        int start = n - 1;
+        while (start > 0 && (out[start] & 0xC0) == 0x80) start--;
+        unsigned char lead = out[start];
+        int bytes = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+        if (n - start < bytes) n = start;
+    }
     return n;
 }
 static int clip_put(const char *s, int n) {
@@ -205,7 +213,10 @@ static const char *edit_shown(const editor *e, int a, int b, int secret) {
     for (int i = a; i < b && n < (int)sizeof t - 4;) {
         int k = edit_next(e, i);
         if (secret) { memcpy(t + n, "•", 3); n += 3; }
-        else { memcpy(t + n, e->s + i, k - i); n += k - i; }
+        else {
+            if (k - i >= (int)sizeof t - n) break;
+            memcpy(t + n, e->s + i, k - i); n += k - i;
+        }
         i = k;
     }
     t[n] = 0;
@@ -236,12 +247,14 @@ static void edit_line(const editor *e, int a, int b, int secret, int px, int x, 
 /* A box of one line, w wide, that follows the cursor through longer text. */
 static void edit_draw_box(editor *e, int secret, int px, int x, int y, int lh, int w) {
     if (e->from > e->at) e->from = e->at;
-    int wide = edit_width(e, e->from, e->at, secret, px), to = e->at;
-    while (wide > w && e->from < e->at) {
-        int k = edit_next(e, e->from);
-        wide -= edit_width(e, e->from, k, secret, px);
-        e->from = k;
+    int wide = 0, to = e->at, from = e->at;
+    while (from > e->from) {
+        int k = edit_prev(e, from), one = edit_width(e, k, from, secret, px);
+        if (wide + one > w) break;
+        wide += one;
+        from = k;
     }
+    e->from = from;
     for (int k; to < e->len; to = k) {
         k = edit_next(e, to);
         int one = edit_width(e, to, k, secret, px);

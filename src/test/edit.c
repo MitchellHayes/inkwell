@@ -75,7 +75,9 @@ static void keys(void) {
     edit_end(&t);
     strcpy(buf, "");
     edit_begin(&t, buf, 6, 0);
-    clip_put("abcdé", 6); k('v', MOD_CTRL); check(!strcmp(buf, "abcd"), "a full box takes whole letters only");
+    clip_put("abcdé", 6);
+    check(clip_get(c, 5, 0) == 4 && !memcmp(c, "abcd", 4), "clipboard byte limit keeps complete UTF-8 characters");
+    k('v', MOD_CTRL); check(!strcmp(buf, "abcd"), "a full box takes whole letters only");
     type("xyz"); check(!strcmp(buf, "abcdx"), "and stops when full");
     edit_end(&t);
 }
