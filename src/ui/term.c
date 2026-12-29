@@ -465,8 +465,8 @@ int main(void) {
         for (int r = 0; r < rows; r++) pending |= dirty_row[r];
         int timeout = pending ? 15 : a2_count ? 2500 : 60000;
         if (evq_head == evq_tail) {
-            struct pollfd p[4] = {{touchfd, POLLIN, 0}, {keyfd, POLLIN, 0}, {master, POLLIN, 0}, {keyfd2, POLLIN, 0}};
-            int got = poll(p, 4, timeout), out = 0;
+            struct pollfd p[5] = {{touchfd, POLLIN, 0}, {keyfd, POLLIN, 0}, {master, POLLIN, 0}, {keyfd2, POLLIN, 0}, {coverfd, POLLIN, 0}};
+            int got = poll(p, 5, timeout), out = 0;
             if (got > 0 && (p[0].revents || p[1].revents || p[3].revents)) input_read();
             if (got > 0 && p[2].revents) {
                 ssize_t n = read(master, buf, sizeof buf);

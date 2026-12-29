@@ -17,6 +17,8 @@
 #include <sys/stat.h>
 #include <linux/fb.h>
 #include <linux/input.h>
+#include <sys/socket.h>
+#include <linux/netlink.h>
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC
@@ -637,7 +639,46 @@ static void touch_load(void) {
 }
 
 
+/* On PW3 the Hall driver sends debounced kobject events, not input events.
+ * Listen only while the app is running. An absent sensor or unavailable
+ * socket leaves the normal power button and idle timer alone. */
+static int coverfd = -1;
+enum { COVER_NONE, COVER_CLOSED, COVER_OPENED };
+
+static void cover_listen(void) {
+    if (coverfd >= 0 || board_pw4() || access("/dev/hall", F_OK)) return;
+    int fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
+    if (fd < 0) return;
+    struct sockaddr_nl addr = {.nl_family = AF_NETLINK, .nl_groups = 1};
+    if (bind(fd, (struct sockaddr *)&addr, sizeof addr) < 0) close(fd);
+    else coverfd = fd;
+}
+
+/* The first field is NUL-terminated. Keep only the last transition, so a
+ * close and reopen queued while a child app ran won't put us back to sleep. */
+static int cover_event(void) {
+    static const char shut[] = "online@/devices/virtual/misc/hall";
+    static const char open[] = "offline@/devices/virtual/misc/hall";
+    int last = COVER_NONE;
+    while (coverfd >= 0) {
+        struct sockaddr_nl from;
+        socklen_t len = sizeof from;
+        char msg[64];
+        ssize_t n = recvfrom(coverfd, msg, sizeof msg, 0, (struct sockaddr *)&from, &len);
+        if (n < 0) {
+            if (errno == EINTR || errno == ENOBUFS) continue;
+            if (errno != EAGAIN) { close(coverfd); coverfd = -1; }
+            break;
+        }
+        if (len != sizeof from || from.nl_family != AF_NETLINK || from.nl_pid != 0) continue;
+        if (n >= (ssize_t)sizeof shut && !memcmp(msg, shut, sizeof shut)) last = COVER_CLOSED;
+        if (n >= (ssize_t)sizeof open && !memcmp(msg, open, sizeof open)) last = COVER_OPENED;
+    }
+    return last;
+}
+
 static void input_open(void) {
+    cover_listen();
     for (int n = 0; n < 8; n++) {
         char path[32], name[64] = "";
         snprintf(path, sizeof path, "/dev/input/event%d", n);
@@ -769,8 +810,17 @@ static event input_wait(int timeout_ms) {
         if (left <= 0 && !(first && timeout_ms == 0)) break;
         if (left < 0) left = 0;
         int step = left > 60000 ? 60000 : (int)left;
-        struct pollfd p[3] = {{touchfd, POLLIN, 0}, {keyfd, POLLIN, 0}, {keyfd2, POLLIN, 0}};
-        if (poll(p, 3, step) > 0) { input_read(); continue; }
+        struct pollfd p[4] = {{touchfd, POLLIN, 0}, {keyfd, POLLIN, 0}, {keyfd2, POLLIN, 0}, {coverfd, POLLIN, 0}};
+        if (poll(p, 4, step) > 0) {
+            if (p[3].revents && cover_event() == COVER_CLOSED) {
+                /* Power exits some apps. Sleep in place instead. The lock
+                 * screen and Dashboard handle sleep themselves. */
+                if (idle_hook) idle_hook();
+                else evq_push((event){EV_POWER, 0, 0, 0, 0});
+                continue;
+            }
+            if (p[0].revents || p[1].revents || p[2].revents) { input_read(); continue; }
+        }
         idle_check();
     }
     if (evq_head == evq_tail) return (event){EV_NONE, 0, 0, 0, 0};

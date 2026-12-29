@@ -302,15 +302,18 @@ static int stay_awake(void) {
     return (keyfd >= 0 || keyfd2 >= 0) && access(SSH_WIFI_FLAG, F_OK) == 0 && access(SSH_AWAKE_FLAG, F_OK) == 0;
 }
 
-/* Blocks until the power button is pressed (1), leaving touches unread, or
+/* Waits for the power button or opening the cover (1), ignoring taps, or
  * until timeout_ms has passed (0). A timeout below 0 waits for the button. */
 static int wait_for_power(long timeout_ms) {
     long deadline = mono_ms() + timeout_ms;
     for (;;) {
         long left = timeout_ms < 0 ? -1 : deadline - mono_ms();
         if (timeout_ms >= 0 && left <= 0) return 0;
-        struct pollfd p[2] = {{keyfd, POLLIN, 0}, {keyfd2, POLLIN, 0}};
-        if (poll(p, 2, (int)left) > 0 && power_pressed()) return 1;
+        struct pollfd p[3] = {{keyfd, POLLIN, 0}, {keyfd2, POLLIN, 0}, {coverfd, POLLIN, 0}};
+        if (poll(p, 3, (int)left) > 0) {
+            int opened = p[2].revents && cover_event() == COVER_OPENED;
+            if (power_pressed() || opened) return 1;
+        }
     }
 }
 
@@ -405,6 +408,8 @@ static void sleep_panel(void) {
     sync();
     int woke = awake && wait_for_power(AWAKE_SECS * 1000L);
     while (!woke) {
+        /* The cover may have reopened while drawing or syncing. */
+        if (cover_event() == COVER_OPENED) break;
         /* The write returns once the Kindle wakes. The kernel can refuse
          * (a driver busy, or the USB cable in), and the write then fails
          * at once: stay on the sleep screen until the button instead of
