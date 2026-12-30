@@ -66,7 +66,11 @@ int main(void) {
     expect("the same keys again, without positions", "down200 tap200 down300 tap300 ");
     down(0, 100, 900); down(1, 200, 900); up(0); down(0, 300, 900); up(1); up(0);
     expect("three in a roll", "down100 tap100 down200 tap200 down300 tap300 ");
+    down(0, 100, 900); down(1, 200, 900);
+    expect("a second finger remains down", "down100 tap100 down200 ");
     typing(0);
+    up(0); up(1);
+    expect("leaving the editor drops the unfinished gesture", "");
     down(0, 100, 900); down(1, 300, 900); up(0); up(1);
     expect("elsewhere the first finger counts", "down100 tap100 ");
     down(0, 400, 900); up(0);

@@ -793,6 +793,13 @@ static void typing(int on) {
             slot_x[t_active] = t_x;
             slot_y[t_active] = t_y;
         }
+    } else if (!on && rolling) {
+        /* A synthetic tap can close the editor before the other finger
+         * lifts. Don't deliver that unfinished gesture to the next page. */
+        input_events(1);
+        t_down = 0;
+        t_moved = 0;
+        evq_head = evq_tail = 0;
     }
     rolling = on;
 }
