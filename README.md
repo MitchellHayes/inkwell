@@ -71,7 +71,15 @@ You need a **Kindle Paperwhite 3** (the 7th generation, from 2015) or a **Kindle
 
 v1.4.0 adds custom typography, dictionaries, highlights and notes on the existing PW3/PW4 display paths. v1.5.0 adds landscape reading and the revised E Ink refresh and typing policy for the PW4. v1.5.1 includes [the PW4 Wi-Fi suspend/resume fix](https://github.com/pragyaangaur/inkwell/pull/24), which the contributor tested on firmware 5.18.1. v1.6.0 and v1.7.0 add OPDS Library, an optional passcode, a 20-app home grid, touch-node discovery and a two-hour limit on keeping SSH awake. Hardware reports with the model, firmware, release version and the result of returning to the stock UI are welcome.
 
-**Release candidates.** [v1.8.0-rc.3 (common)](https://github.com/pragyaangaur/inkwell/releases/tag/v1.8.0-rc.3) and [v1.9.0-rc.3 (PW4)](https://github.com/pragyaangaur/inkwell/releases/tag/v1.9.0-rc.3) are the feature-frozen candidates for the next stable releases. The final image has yet to be validated on hardware. Test the edition for your model, with the optional PW4 power-saving mode off initially, and report the model, firmware, RC version, install/update method, sleep/wake, Wi-Fi, rollback and stock UI results.
+**Release candidates.** [v1.8.0-rc.3 (common)](https://github.com/pragyaangaur/inkwell/releases/tag/v1.8.0-rc.3) and [v1.9.0-rc.3 (PW4)](https://github.com/pragyaangaur/inkwell/releases/tag/v1.9.0-rc.3) are the feature-frozen candidates for the next stable releases. Physical coverage is recorded below. Test the edition for your model, with the optional PW4 power-saving mode off initially, and report the model, firmware, RC version, install/update method, sleep/wake, Wi-Fi, rollback and stock UI results in [#79](https://github.com/pragyaangaur/inkwell/issues/79).
+
+| Device and edition | Release candidate hardware coverage |
+| --- | --- |
+| PW3 common | Full-image RC report pending. |
+| PW4 common | Full-image RC report pending. |
+| PW4 dedicated, 5.12.4 (build 360278) | RC.2 and RC.3 OTA and rollback, stock UI handback, retained owner data; on RC.2, suspend/Wi-Fi, Books, OPDS, apps, games, optional Bluetooth and power saving passed. On RC.3, Notes, Browser and Quill typing passed using injected taps, with no lost letters in the Notes test. [Hardware report](https://github.com/pragyaangaur/inkwell/issues/79#issuecomment-8228099745) |
+| PW4 dedicated, 5.18.1 | RC.2 OTA and rollback with retained user data, Settings/Browser display fixes confirmed; RC.3 physical finger-input and display retests, stock UI handback and suspend/Wi-Fi pending. [Hardware reports](https://github.com/pragyaangaur/inkwell/issues/79) |
+| PW4 dedicated, 5.16.10.0.1 | Older release and beta successfully tested; RC report pending. [Hardware report](https://github.com/pragyaangaur/inkwell/issues/48) |
 
 1. Download the `Inkwell` zip file from the release for your device in the table above and unzip it. It contains two folders, `linux` and `documents`.
 2. Connect the Kindle to your computer with a USB cable, so it shows up as a drive.
@@ -142,7 +150,7 @@ Waking by the alarm to update was tested on a Paperwhite 4, with a sleep screen 
 
 ## Updating over Wi-Fi
 
-OTA can be tested in [v1.8.0-rc.3 (common)](https://github.com/pragyaangaur/inkwell/releases/tag/v1.8.0-rc.3) and [v1.9.0-rc.3 (PW4)](https://github.com/pragyaangaur/inkwell/releases/tag/v1.9.0-rc.3). Install the beta for your model over USB first. A [physical PW4 report](https://github.com/pragyaangaur/inkwell/issues/48) confirms OTA from beta.3 to beta.5 and retained owner settings; [RC.2 testing](https://github.com/pragyaangaur/inkwell/issues/79) confirms rollback to beta.12 and OTA to the RC on firmware 5.18.1, with retained data. Physical scheduled wake and PW3 OTA still need testing.
+OTA can be tested in [v1.8.0-rc.3 (common)](https://github.com/pragyaangaur/inkwell/releases/tag/v1.8.0-rc.3) and [v1.9.0-rc.3 (PW4)](https://github.com/pragyaangaur/inkwell/releases/tag/v1.9.0-rc.3). Install the beta for your model over USB first. A [physical PW4 report](https://github.com/pragyaangaur/inkwell/issues/48) confirms OTA from beta.3 to beta.5 and retained owner settings; [RC.2 testing](https://github.com/pragyaangaur/inkwell/issues/79) confirms rollback to beta.12 and OTA to the RC on firmware 5.18.1, with retained data. A [second physical PW4 report](https://github.com/pragyaangaur/inkwell/issues/79#issuecomment-8228099745) confirms OTA and rollback across RC.2 and RC.3 on firmware 5.12.4, with retained owner data. Physical scheduled wake and PW3 OTA still need testing.
 
 In Settings, tap **Software update**, then **Check for updates**. Inkwell asks GitHub for the newest release of its own edition, common or PW4, downloads it, and checks it against the release's `SHA256SUMS` before it keeps anything. The update installs at the next restart. It goes next to the running system, never over it, and the version it replaces stays on the drive as `linux/alpine.img.old`.
 
