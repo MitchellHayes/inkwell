@@ -63,7 +63,11 @@ static void press_off(void) {
 }
 /* Drops the saved pixels, for when the action redraws the page anyway. */
 static void press_forget(void) {
-    if (pressed.px) { free(pressed.px); pressed.px = 0; }
+    if (pressed.px) {
+        screen_press_discarded();
+        free(pressed.px);
+        pressed.px = 0;
+    }
 }
 
 /* ---- pieces ----------------------------------------------------------------- */
