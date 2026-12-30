@@ -34,6 +34,10 @@ static int pw4_edition(void) {
     return pw4_release;
 }
 static int advanced_display(void) { return pw4_edition(); }
+#ifndef POWER_SAVE_FLAG
+#define POWER_SAVE_FLAG "/mnt/us/linux/power-save"
+#endif
+static int power_save(void) { return pw4_edition() && access(POWER_SAVE_FLAG, F_OK) == 0; }
 
 static const char *board_name(void) { return board_pw4() ? "Kindle Paperwhite 4" : "Kindle Paperwhite 3"; }
 static const char *board_cpu(void) { return board_pw4() ? "i.MX6 SoloLite Lite" : "i.MX6 SoloLite"; }

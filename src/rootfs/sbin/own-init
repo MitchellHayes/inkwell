@@ -78,7 +78,7 @@ bat_status() {
     fi
 ) &
 
-# Wi-Fi goes off while nothing uses it (PW4).
+# Optional PW4 power-saving mode.
 wifi-auto watch &
 
 # The clock: once Wi-Fi has a route, set it from the network and save it to
@@ -98,7 +98,6 @@ wifi-auto watch &
 # while the Kindle is awake, so its sleep screen is recent too. Only once
 # linux/dashboard.conf exists, and only with a route out.
 (
-    tried=0
     while :; do
         m=15
         if [ -f $U/dashboard.conf ]; then
@@ -106,8 +105,7 @@ wifi-auto watch &
             [ "${m:-0}" -ge 1 ] 2>/dev/null || m=15
             # Without a route yet (Wi-Fi still joining after boot), look
             # again in a minute instead of waiting the whole interval.
-            if wifi-auto need 20; then timeout 120 dashboard-fetch >/dev/null 2>&1; elif [ $tried = 0 ]; then m=1; fi
-            tried=1
+            if wifi-auto need 20 && route -n | grep -q '^0\.0\.0\.0'; then timeout 120 dashboard-fetch >/dev/null 2>&1; else m=1; fi
         fi
         sleep $((m * 60))
     done

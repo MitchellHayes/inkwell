@@ -44,6 +44,8 @@ EOF
 printf '#!/bin/sh\ncat %s/modules 2>/dev/null\n' "$W" > "$W/bin/lsmod"
 printf '#!/bin/sh\n[ -d %s/net/wlan0 ]\n' "$W" > "$W/bin/ifconfig"
 printf '#!/bin/sh\necho "wpa_cli $*" >> %s/calls\n' "$W" > "$W/bin/wpa_cli"
+printf '#!/bin/sh\nexit 1\n' > "$W/bin/wait-online"
+printf '#!/bin/sh\n[ ! -f %s/active ]\n' "$W" > "$W/bin/wifi-auto"
 cp "$W/bin/daemon" "$W/bin/wpa_supplicant"
 cp "$W/bin/daemon" "$W/bin/udhcpc"
 chmod +x "$W"/bin/* "$W/wlan"
@@ -106,6 +108,10 @@ for i in 1 2 3 4 5 6 7 8 9 10; do grep -q 'wlan up$' "$W/log" 2>/dev/null && bre
 rm -f "$W/calls" "$W/log"
 
 # Off while awake: need brings it back, and is refused between a sleep's down and up.
+touch "$W/active"
+if sh "$W/wlan" idle; then fail "idle did not recheck activity under the lock"; fi
+[ -d "$W/net/wlan0" ] || fail "idle unloaded an active connection"
+rm "$W/active"
 sh "$W/wlan" idle || fail "idle failed"
 [ ! -d "$W/net/wlan0" ] || fail "idle left Wi-Fi up"
 sh "$W/wlan" need

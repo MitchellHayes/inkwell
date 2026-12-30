@@ -35,8 +35,9 @@ static char wifi_flag[512], awake_flag[512], power_state[512], battery_log[512],
 #define BATTERY_LOG battery_log
 #define BATTERY_CAPACITY capacity
 #define AWAKE_SECS 1
-static char charger[512];
+static char charger[512], power_flag[512];
 #define CHARGER_ONLINE charger
+#define POWER_SAVE_FLAG power_flag
 static char sleep_conf[512], bin_dir[512], dash_conf[512], rtc_dir[512], wlan_bin[512];
 #define SLEEP_CONF sleep_conf
 #define SLEEP_BIN_DIR bin_dir
@@ -462,6 +463,14 @@ static void idle_sleep(const char *dir) {
     idle_hook = idle_slept;
     snprintf(charger, sizeof charger, "%s/charger", dir);
     board_is_pw4 = 1;
+    int edition = pw4_release;
+    snprintf(power_flag, sizeof power_flag, "%s/power-save", dir);
+    pw4_release = 1;
+    check(!sleeps_after(301, "0\n") && sleeps_after(901, "0\n"), "PW4 without opt-in sleeps after 15 minutes");
+    put(power_flag, "");
+    pw4_release = 0;
+    check(!sleeps_after(301, "0\n") && sleeps_after(901, "0\n"), "common edition ignores the power-saving flag");
+    pw4_release = 1;
     check(!sleeps_after(290, "0\n") && sleeps_after(301, "0\n"), "a PW4 on battery sleeps after 5 minutes");
     check(!sleeps_after(890, "1\n") && sleeps_after(901, "1\n"), "on the charger after 15");
     check(!sleeps_after(600, "1\n") && !sleeps_after(610, "0\n"), "unplugging doesn't put it to sleep at once");
@@ -469,6 +478,8 @@ static void idle_sleep(const char *dir) {
     board_is_pw4 = 0;
     check(!sleeps_after(890, "0\n") && sleeps_after(901, "0\n"), "a PW3 sleeps after 15 minutes, as before");
     unlink(charger);
+    unlink(power_flag);
+    pw4_release = edition;
     board_is_pw4 = was;
     idle_hook = hook;
 }

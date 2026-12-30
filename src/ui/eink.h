@@ -728,7 +728,7 @@ static void idle_check(void) {
     if (!last_input) idle_touch();
     static int charging;
     long idle = (long)(time(0) - last_input);
-    if (!idle_hook || idle < (board_pw4() ? IDLE_SECS_BATTERY : IDLE_SECS)) return;
+    if (!idle_hook || idle < (power_save() ? IDLE_SECS_BATTERY : IDLE_SECS)) return;
     if (idle < IDLE_SECS && on_charger()) { charging = 1; return; }
     if (idle < IDLE_SECS && charging) {
         /* Just unplugged, perhaps in someone's hand: the time starts over. */

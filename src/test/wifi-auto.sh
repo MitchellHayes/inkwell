@@ -7,7 +7,7 @@ W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT HUP INT TERM
 mkdir -p "$W/bin" "$W/us" "$W/net/wlan0"
 sed -e "s|/proc/device-tree/compatible|$W/compatible|g" -e "s|/sys/class/net/wlan0|$W/net/wlan0|" \
-    -e "s|/sys/class/power_supply/bd71827_ac/online|$W/usb|" -e "s|/mnt/us/linux|$W/us|" \
+    -e "s|/sys/class/power_supply/bd71827_ac/online|$W/usb|" -e "s|/mnt/us/linux|$W/us|" -e "s|/etc/own/pw4-release|$W/edition|" \
     -e "s|/run/|$W/|" -e "s|/proc/uptime|$W/uptime|" -e "s|/proc/net/tcp6|$W/tcp6|" -e "s|/proc/net/tcp |$W/tcp |" \
     "$ROOT/src/rootfs/usr/local/bin/wifi-auto" > "$W/wifi-auto"
 printf 'fsl,imx6sll\0' > "$W/compatible"
@@ -31,6 +31,10 @@ watch() {
     cat "$W/calls" 2>/dev/null || :
 }
 echo 0 > "$W/usb"; echo "$HEAD" > "$W/tcp"; echo "$HEAD" > "$W/tcp6"
+[ -z "$(watch)" ] || fail "power saving is on by default"
+touch "$W/us/power-save"
+[ -z "$(watch)" ] || fail "common edition powers down Wi-Fi"
+touch "$W/edition"
 
 [ "$(watch)" = "1140 idle" ] || fail "unused Wi-Fi did not go off after 2 minutes"
 printf '%s\n 0: 0100007F:0016 0100007F:C001 01\n 1: F40FA8C0:0016 010FA8C0:C001 01\n 2: 2612A8C0:07E6 0112A8C0:C001 06\n' "$HEAD" > "$W/tcp"
@@ -53,7 +57,8 @@ touch "$W/us/ssh-wifi"; [ -z "$(watch)" ] || fail "Wi-Fi went off with SSH turne
 # need: brings Wi-Fi back, does nothing when it is up, and respects Wi-Fi turned off in the app.
 rmdir "$W/net/wlan0" 2>/dev/null || :; rm -f "$W/calls"
 sh "$W/wifi-auto" need && [ -d "$W/net/wlan0" ] || fail "need did not bring Wi-Fi back"
-rm "$W/calls"; sh "$W/wifi-auto" need && [ ! -f "$W/calls" ] || fail "need restarted Wi-Fi that was up"
+rm "$W/calls"; sh "$W/wifi-auto" need && grep -q "need" "$W/calls" || fail "online need did not serialize with idle"
+rm "$W/calls"
 # Up without a network to join: fails at once, but waits while it is still joining.
 printf '#!/bin/sh\necho "waited $1" >> %s/calls\n[ "$1" != 0 ]\n' "$W" > "$W/bin/wait-online"
 echo "2000.00 1.0" > "$W/uptime"; echo 1000 > "$W/wifi-auto.started"

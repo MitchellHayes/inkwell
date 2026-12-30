@@ -338,7 +338,7 @@ static void toggle_power(void) {
 /* wifi-auto turns Wi-Fi off while nothing uses it. Bring it back and wait for
  * wpa_supplicant, which everything on this page talks to. */
 static void wake_wifi(void) {
-    if (access(WPA_SOCKET, F_OK) == 0) return;
+    if (!power_save() || access(WPA_SOCKET, F_OK) == 0) return;
     draw_page("Starting Wi-Fi...");
     char *argv[] = {"wlan", "need", 0};
     char out[64];

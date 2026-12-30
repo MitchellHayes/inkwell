@@ -313,7 +313,7 @@ static int run_app(const app *a) {
     pid_t pid = fork();
     if (pid == 0) {
         setsid();
-        int wifi = wifi_use(a->cmd);
+        int wifi = power_save() ? wifi_use(a->cmd) : WIFI_NO;
         if (wifi == WIFI_WHILE_OPEN) {
             /* This process becomes the app, so its number says how long. */
             FILE *f = fopen(WIFI_HOLD, "w");
@@ -321,7 +321,7 @@ static int run_app(const app *a) {
         }
         if (wifi && fork() == 0) {
             for (int fd = 3; fd < 256; fd++) close(fd); /* for the daemons it starts */
-            execl("/usr/local/bin/wlan", "wlan", "need", (char *)0);
+            execl("/usr/local/bin/wifi-auto", "wifi-auto", "need", (char *)0);
             _exit(127);
         }
         execl("/bin/sh", "sh", "-c", a->cmd, (char *)0);

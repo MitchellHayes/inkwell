@@ -50,6 +50,9 @@ idle | need)
     fi
     ;;
 esac
+# Recheck the idle decision while holding the same lock as the wake path.
+if [ "$1" = idle ] && ! wifi-auto can-idle; then rmdir "$LOCK"; exit 1; fi
+if [ "$1" = need ] && wait-online 0; then rmdir "$LOCK"; exit 0; fi
 
 # Validate a PID file before signalling any process. Keep a live daemon's
 # PID file if it fails to stop, and never unload a driver still in use.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# wifi-auto: turns the PW4's Wi-Fi off while nothing uses it. Staying joined
+# wifi-auto: optionally turns the PW4 edition's Wi-Fi off while nothing uses it. Staying joined
 # to a network takes about as much power as the rest of an awake Kindle, even
 # with the chip's power saving on.
 #   wifi-auto watch   own-init runs this: Wi-Fi goes off after 2 minutes unused
@@ -11,6 +11,7 @@
 # on all the time. A script that uses the network without curl runs
 # "wifi-auto need" first.
 U=/mnt/us/linux
+EDITION=/etc/own/pw4-release
 USED=/run/wifi-auto.used
 STARTED=/run/wifi-auto.started
 HOLD=/run/wifi-auto.hold # the process of an app that keeps it on, from home
@@ -18,9 +19,15 @@ CHARGER=/sys/class/power_supply/bd71827_ac/online
 IDLE=120
 EVERY=20
 
-[ -r /proc/device-tree/compatible ] && tr '\0' ' ' < /proc/device-tree/compatible | grep -q imx6sll || {
-    exit 0
+enabled() {
+    [ -f "$EDITION" ] && [ -f "$U/power-save" ] &&
+        [ -r /proc/device-tree/compatible ] &&
+        tr '\0' ' ' < /proc/device-tree/compatible | grep -q imx6sll
 }
+if ! enabled; then
+    [ "$1" = can-idle ] && exit 1
+    exit 0
+fi
 
 loaded() { [ -d /sys/class/net/wlan0 ]; }
 now() { cut -d. -f1 /proc/uptime; }
@@ -43,11 +50,24 @@ in_use() {
     connected
 }
 
+can_idle() {
+    enabled && ! in_use || return 1
+    last=$(cat "$USED" 2>/dev/null)
+    case "$last" in ''|*[!0-9]*) return 1 ;; esac
+    [ $(($(now) - last)) -ge "$IDLE" ]
+}
+
 case "$1" in
+can-idle) can_idle ;;
 need)
     now > $USED
     [ -f $U/wifi.off ] && exit 1
-    wait-online 0 && exit 0
+    if wait-online 0; then
+        # Serialize the online check against a concurrent idle shutdown.
+        wlan need || exit 1
+        wait-online "${2:-15}"
+        exit $?
+    fi
     # Wi-Fi that has been up a while without an address has no network to
     # join. Fail at once then, as before, instead of holding up every download.
     if loaded; then
@@ -64,12 +84,12 @@ watch)
     now > $USED
     while :; do
         sleep $EVERY
+        enabled || exit 0
         if ! loaded; then was=0; continue; fi
         t=$(now)
         # Fresh from boot or a sleep: the two minutes start over.
         if [ $was = 0 ] || in_use; then was=1; echo "$t" > $USED; continue; fi
-        last=$(cat $USED 2>/dev/null)
-        [ $((t - ${last:-0})) -ge $IDLE ] || continue
+        can_idle || continue
         wlan idle && was=0
     done
     ;;
