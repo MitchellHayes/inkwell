@@ -254,7 +254,7 @@ static void field_settles_at_a_pause(void) {
     field_flashes = 0;
     pid_t pid = fork();
     if (pid == 0) {
-        for (int i = 0; i < COUNT(spots); i++) {
+        for (int i = 0; i < (int)(sizeof spots / sizeof spots[0]); i++) {
             usleep(i == 3 ? 2600000 : 100000);
             rect r = spots[i];
             struct input_event e[] = {
