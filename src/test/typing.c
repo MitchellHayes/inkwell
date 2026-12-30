@@ -48,7 +48,14 @@ int main(void) {
     H = 1448;
     tx1 = 1071;
     ty1 = 1447;
+    /* Older kernels can't query slot positions; the saved last touch still
+     * supplies the first tap when its axes are unchanged. */
+    t_x = 80; t_y = 900;
     typing(1);
+    down(0, -1, -1); up(0);
+    expect("first touch with no slot ioctl", "down80 tap80 ");
+    down(99, 30, 900); up(99);
+    expect("unsupported slot is ignored", "");
     down(0, 100, 900); up(0);
     expect("one finger", "down100 tap100 ");
     down(0, 200, 900); down(1, 300, 900); up(0); up(1);

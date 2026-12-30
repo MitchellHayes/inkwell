@@ -781,9 +781,18 @@ static void typing(int on) {
         input_events(0);
         struct { __u32 code; __s32 v[SLOTS]; } x = {ABS_MT_POSITION_X, {0}}, y = {ABS_MT_POSITION_Y, {0}};
         struct input_absinfo slot;
-        t_active = t_slot = ioctl(touchfd, EVIOCGABS(ABS_MT_SLOT), &slot) == 0 && slot.value >= 0 && slot.value < SLOTS ? slot.value : 0;
-        if (ioctl(touchfd, EVIOCGMTSLOTS(sizeof x), &x) >= 0 && ioctl(touchfd, EVIOCGMTSLOTS(sizeof y), &y) >= 0)
+        if (ioctl(touchfd, EVIOCGABS(ABS_MT_SLOT), &slot) == 0)
+            t_slot = slot.value >= 0 && slot.value < SLOTS ? slot.value : -1;
+        if (t_slot < 0) t_slot = 0;
+        t_active = t_slot;
+        if (ioctl(touchfd, EVIOCGMTSLOTS(sizeof x), &x) >= 0 && ioctl(touchfd, EVIOCGMTSLOTS(sizeof y), &y) >= 0) {
             for (int i = 0; i < SLOTS; i++) { slot_x[i] = touch_x(x.v[i]); slot_y[i] = touch_y(y.v[i]); }
+        } else {
+            /* Old kernels do not support EVIOCGMTSLOTS. Keep the last
+             * tracked position, including the saved cross-app coordinates. */
+            slot_x[t_active] = t_x;
+            slot_y[t_active] = t_y;
+        }
     }
     rolling = on;
 }
@@ -837,9 +846,20 @@ static void input_events(int quiet) {
             struct input_event *e = &ev[i];
             if (e->type == EV_ABS) {
                 int mine = !rolling || t_slot == t_active;
-                if (e->code == ABS_MT_SLOT) { if (e->value >= 0 && e->value < SLOTS) t_slot = e->value; }
-                else if (e->code == ABS_MT_POSITION_X) { slot_x[t_slot] = touch_x(e->value); if (mine) t_x = slot_x[t_slot], t_moved = 1; }
-                else if (e->code == ABS_MT_POSITION_Y) { slot_y[t_slot] = touch_y(e->value); if (mine) t_y = slot_y[t_slot], t_moved = 1; }
+                if (e->code == ABS_MT_SLOT) {
+                    t_slot = e->value >= 0 && e->value < SLOTS ? e->value : -1;
+                    continue;
+                }
+                if (rolling && t_slot < 0) continue;
+                if (e->code == ABS_MT_POSITION_X) {
+                    int x = touch_x(e->value);
+                    if (t_slot >= 0) slot_x[t_slot] = x;
+                    if (mine) t_x = x, t_moved = 1;
+                } else if (e->code == ABS_MT_POSITION_Y) {
+                    int y = touch_y(e->value);
+                    if (t_slot >= 0) slot_y[t_slot] = y;
+                    if (mine) t_y = y, t_moved = 1;
+                }
                 else if (e->code == ABS_MT_TRACKING_ID) {
                     /* The kernel drops coordinates that didn't change, so a finger
                      * landing where the last one lifted sends none. Count the
