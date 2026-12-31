@@ -73,12 +73,12 @@ v1.4.0 adds custom typography, dictionaries, highlights and notes on the existin
 
 **Release status.** [v1.9.0 (PW4)](https://github.com/pragyaangaur/inkwell/releases/tag/v1.9.0) is the stable dedicated Paperwhite 4 release, promoted from the hardware-tested v1.9.0-rc.3 with unchanged runtime source. [v1.8.0-rc.3 (common)](https://github.com/pragyaangaur/inkwell/releases/tag/v1.8.0-rc.3) remains feature-frozen for physical validation on PW3 and PW4. Test the edition for your model, with optional PW4 power saving off initially, and report the model, firmware, version, install/update method, sleep/wake, Wi-Fi, rollback and stock UI results in [#79](https://github.com/pragyaangaur/inkwell/issues/79).
 
-| Device and edition | Release candidate hardware coverage |
+| Device and edition | Current release hardware coverage |
 | --- | --- |
 | PW3 common | Full-image RC report pending. |
 | PW4 common | Full-image RC report pending. |
 | PW4 dedicated, 5.12.4 (build 360278) | RC.2 and RC.3 OTA and rollback, stock UI handback, retained owner data; on RC.2, suspend/Wi-Fi, Books, OPDS, apps, games, optional Bluetooth and power saving passed. On RC.3, Notes, Browser and Quill typing passed using injected taps, with no lost letters in the Notes test. [Hardware report](https://github.com/pragyaangaur/inkwell/issues/79#issuecomment-8228099745) |
-| PW4 dedicated, 5.18.1 | RC.2 OTA and rollback with retained data; RC.3 physical finger-input, Notes page cleanup, stock UI handback and two suspend/Wi-Fi cycles passed. No input stall reproduced. Browser text can be faint until the two-second cleanup and some page changes now flash more often. [Hardware reports](https://github.com/pragyaangaur/inkwell/issues/79) |
+| PW4 dedicated, 5.18.1 | RC.2 OTA and rollback with retained data; RC.3 physical finger-input, Notes page cleanup, stock UI handback and two suspend/Wi-Fi cycles passed. No input stall reproduced. Browser text can be faint until the two-second cleanup and some page changes now flash more often. The published stable 1.9.0 ZIP also passed a fresh USB install and first boot to Home on an 8 GB PW4, build 441761 025 ([stable report](https://github.com/pragyaangaur/inkwell/issues/79#issuecomment-8260993626)). [Hardware reports](https://github.com/pragyaangaur/inkwell/issues/79) |
 | PW4 dedicated, 5.16.10.0.1 | Older release and beta successfully tested; RC report pending. [Hardware report](https://github.com/pragyaangaur/inkwell/issues/48) |
 
 1. Download the `Inkwell` zip file from the release for your device in the table above and unzip it. It contains two folders, `linux` and `documents`.
