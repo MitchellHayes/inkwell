@@ -233,6 +233,21 @@ static void icon_keyboard(float cx, float cy, float s) {
     line(x + w * 0.3f, y + h * 0.74f, x + w * 0.7f, y + h * 0.74f, t, BLACK);
 }
 
+/* A warship on the waves, a gun turret at each end. */
+static void icon_ship(float cx, float cy, float s) {
+    float t = s * 0.06f, deck = cy + s * 0.06f, keel = cy + s * 0.25f;
+    float p[] = {cx - s * 0.4f, deck, cx + s * 0.42f, deck, cx + s * 0.29f, keel, cx - s * 0.32f, keel};
+    for (int i = 0; i < 4; i++) line(p[2 * i], p[2 * i + 1], p[(2 * i + 2) % 8], p[(2 * i + 3) % 8], t, BLACK);
+    rrect_line(cx - s * 0.13f, cy - s * 0.11f, s * 0.24f, s * 0.17f, s * 0.02f, t, BLACK);
+    rrect_fill(cx - s * 0.075f, cy - s * 0.23f, s * 0.12f, s * 0.12f, s * 0.02f, BLACK);
+    line(cx - s * 0.015f, cy - s * 0.2f, cx - s * 0.015f, cy - s * 0.38f, t * 0.8f, BLACK);
+    rrect_fill(cx + s * 0.16f, cy - s * 0.03f, s * 0.11f, s * 0.09f, s * 0.03f, BLACK);
+    line(cx + s * 0.24f, cy + s * 0.005f, cx + s * 0.4f, cy - s * 0.06f, t * 0.8f, BLACK);
+    rrect_fill(cx - s * 0.29f, cy - s * 0.03f, s * 0.11f, s * 0.09f, s * 0.03f, BLACK);
+    line(cx - s * 0.26f, cy + s * 0.005f, cx - s * 0.42f, cy - s * 0.06f, t * 0.8f, BLACK);
+    for (int i = 0; i < 4; i++) arc(cx + s * (0.19f * i - 0.285f), cy + s * 0.29f, s * 0.11f, t * 0.7f, 0.6f, 2.54f, 0x50);
+}
+
 /* The black knight from the chess font. */
 static void icon_knight(float cx, float cy, float s) { glyph_center(&f_chess, (int)(s * 1.1f), 0x265E, cx, cy, BLACK); }
 
@@ -306,6 +321,7 @@ static void icon(const char *name, float cx, float cy, float s) {
     else if (!strcmp(name, "shelf")) icon_shelf(cx, cy, s);
     else if (!strcmp(name, "touchpad")) icon_touchpad(cx, cy, s);
     else if (!strcmp(name, "keyboard")) icon_keyboard(cx, cy, s);
+    else if (!strcmp(name, "ship")) icon_ship(cx, cy, s);
     else icon_drop(cx, cy, s);
 }
 
