@@ -35,7 +35,7 @@ Two builds in different folders gave the same file.
 
 On a Paperwhite 4, firmware 5.18.1, Inkwell 1.9.0 PW4 edition:
 
-- Copied over SSH by hand, launched from the home screen, and played on Easy and Expert with notes and Check.
+- Installed, launched, exited and removed through Settings → Apps. Played on Easy and Expert with notes and Check, and slept/woke in the middle of a puzzle. An independent PW4 tester also verified the pinned hashes and ran the game.
 
 On a computer:
 
@@ -43,4 +43,4 @@ On a computer:
 - 20,000 random taps on a simulated screen, on a native build and an ARM build under QEMU, including saves, restarts and damaged save files.
 - Inkwell's `inkwell-apps` installed, updated and removed this entry in a scratch root, with local copies of the files. The save folder and other home entries survived.
 
-Still to test on the Kindle: install, update and remove through Settings → Apps. The PW3 and the common edition are untested, and the manifest leaves them out.
+Still to test on the Kindle: updating through Settings → Apps. The PW3 and the common edition are untested, and the manifest leaves them out.
