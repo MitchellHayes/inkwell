@@ -14,4 +14,4 @@ needs network Plays another Kindle on the same Wi-Fi, unencrypted, over TCP and 
 owns /mnt/us/broadside
 file /usr/local/apps/broadside/broadside 755 e057c0409fb8ccd7266dc318eb82a7364942508a86db0c88ff45e7d55c295d62 https://github.com/MitchellHayes/inkwell-apps/releases/download/broadside-v1.0.0/broadside
 file /usr/local/apps/broadside/LICENSES.txt 644 fa6a705ed2e37ab3417f51700cb801c72f5949c087ebd574da1a54eb5a801ee0 https://github.com/MitchellHayes/inkwell-apps/releases/download/broadside-v1.0.0/LICENSES.txt
-home Broadside|drop|/usr/local/apps/broadside/broadside
+home Broadside|ship|/usr/local/apps/broadside/broadside
