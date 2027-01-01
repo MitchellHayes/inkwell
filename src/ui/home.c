@@ -4,7 +4,8 @@
  * 10, 11 or 12 (Settings does) asks own-init for the stock Kindle UI, a
  * reboot or power off, so home exits with that code. Dragging an app onto
  * another place moves it there, and the order is saved to /etc/own/apps.
- * An app hidden in Settings is left out (homelist.h).
+ * An app hidden in Settings is left out, and more than 20 go on more pages,
+ * with arrows at the bottom to turn them (homelist.h).
  * When the list changes (inkwell-apps installs or removes an app), home
  * reads it again at the next minute, wake, tap, or app exit.
  * A tap on the clock flashes the screen clean. */
@@ -50,40 +51,28 @@ static int ip_of(const char *ifname, char *out) {
     return ok;
 }
 
-static void load_config(void) {
-    char line[300];
-    read_str("/etc/own/name", device_name, sizeof device_name);
-    if (!device_name[0]) strcpy(device_name, "Inkwell");
-    hidden_load();
-    FILE *f = fopen(APPS_FILE, "r");
-    while (f && napps < MAX_APPS && fgets(line, sizeof line, f)) {
-        line[strcspn(line, "\n")] = 0;
-        if (app_parse(line, &apps[napps]) && hidden_find(apps[napps].cmd) < 0) napps++;
-    }
-    if (f) fclose(f);
+/* The page on screen, and its apps as they are in listed. */
+static int page = 1, at[MAX_APPS];
+
+static void load_page(void) {
+    napps = 0;
+    if (page > npages) page = npages;
+    for (int i = 0; i < nlisted && napps < MAX_APPS; i++)
+        if (!listed[i].hidden && listed[i].page == page) { at[napps] = i; apps[napps++] = listed[i]; }
 }
 
-/* Writes the apps back in their current order, after the comment lines. A
- * hidden app and the ones past MAX_APPS, which are not shown, keep their
- * places in the file. */
-static void save_config(void) {
-    char line[300];
-    int seen = 0;
-    app a;
-    FILE *in = fopen(APPS_FILE, "r"), *out = in ? fopen(APPS_FILE ".new", "w") : 0;
-    if (!out) { if (in) fclose(in); return; }
-    while (fgets(line, sizeof line, in)) if (line[0] == '#') fputs(line, out);
-    rewind(in);
-    while (fgets(line, sizeof line, in)) {
-        line[strcspn(line, "\n")] = 0;
-        if (!app_parse(line, &a)) continue;
-        if (hidden_find(a.cmd) >= 0 || seen >= napps) { fprintf(out, "%s\n", line); continue; }
-        fprintf(out, "%s|%s|%s\n", apps[seen].label, apps[seen].icon, apps[seen].cmd);
-        seen++;
-    }
-    fclose(in);
-    fclose(out);
-    rename(APPS_FILE ".new", APPS_FILE);
+static void load_config(void) {
+    read_str("/etc/own/name", device_name, sizeof device_name);
+    if (!device_name[0]) strcpy(device_name, "Inkwell");
+    list_load();
+    load_page();
+}
+
+/* Moves an app to another's place on this page, and saves the order. */
+static void move_app(int from, int to) {
+    list_move(at[from], page, from < to ? at[to] + 1 : at[to]);
+    list_save();
+    load_config();
 }
 
 /* ---- layout ------------------------------------------------------------------- */
@@ -99,7 +88,7 @@ static int cell_h = CELL_H;
 #define SLIDER_Y 1290
 #define SLIDER_H 70
 
-static rect slider_r;
+static rect slider_r, prev_page, next_page;
 static int slider_x0, slider_x1;
 
 static void layout(void) {
@@ -113,12 +102,16 @@ static void layout(void) {
     slider_x0 = MARGIN + 90;
     slider_x1 = W - MARGIN - 130;
     slider_r = (rect){MARGIN, SLIDER_Y - 20, W - 2 * MARGIN, SLIDER_H + 40};
+    /* Under the slider, in the corners. */
+    int y = slider_r.y + slider_r.h;
+    prev_page = page > 1 ? (rect){0, y, W / 3, H - y} : (rect){0, 0, 0, 0};
+    next_page = page < npages ? (rect){W - W / 3, y, W / 3, H - y} : (rect){0, 0, 0, 0};
 }
 
-/* The apps and hidden files as home last read or wrote them. inkwell-apps
+/* The apps, hidden and pages files as home last read or wrote them. inkwell-apps
  * and Settings replace them while home runs, so a changed stamp means the
  * list on screen is old. */
-static struct stat apps_seen, hidden_seen;
+static struct stat apps_seen, hidden_seen, pages_seen;
 
 static int file_changed(const char *path, struct stat *seen) {
     struct stat s = {0};
@@ -129,14 +122,13 @@ static int file_changed(const char *path, struct stat *seen) {
     return changed;
 }
 static int apps_changed(void) {
-    int listed = file_changed(APPS_FILE, &apps_seen);
-    return file_changed(HIDDEN_FILE, &hidden_seen) || listed;
+    int order = file_changed(APPS_FILE, &apps_seen), hide = file_changed(HIDDEN_FILE, &hidden_seen);
+    return file_changed(PAGES_FILE, &pages_seen) || order || hide;
 }
 
 /* Reads the list again if a file changed. Returns 1 when it did. */
 static int reload_if_changed(void) {
     if (!apps_changed()) return 0;
-    napps = 0;
     load_config();
     layout();
     return 1;
@@ -271,6 +263,22 @@ static const char *const footers[] = {
     "small machine, quiet mind",
 };
 
+/* An arrow for each page there is to turn to, and a dot for every page. */
+static void draw_pages(void) {
+    int cy = prev_page.h ? prev_page.y + prev_page.h / 2 : next_page.y + next_page.h / 2;
+    for (int i = 1; i <= npages; i++) {
+        int cx = W / 2 + (2 * i - npages - 1) * 22;
+        disc(cx, cy, 10, BLACK);
+        if (i != page) disc(cx, cy, 7, WHITE);
+    }
+    for (int s = -1; s <= 1; s += 2) {
+        if (!(s < 0 ? prev_page : next_page).w) continue;
+        float x = s < 0 ? MARGIN + 30 : W - MARGIN - 30;
+        line(x - s * 9, cy - 18, x + s * 9, cy, 6, BLACK);
+        line(x + s * 9, cy, x - s * 9, cy + 18, 6, BLACK);
+    }
+}
+
 static void draw_home(int flash) {
     fill(0, 0, W, H, WHITE);
     draw_status();
@@ -279,7 +287,8 @@ static void draw_home(int flash) {
     for (int i = 0; i < napps; i++) draw_app(&apps[i]);
     draw_slider();
     time_t now = time(0);
-    text_center(&f_hand, 46, W / 2, H - 82, footers[(now / 86400) % (sizeof footers / sizeof *footers)], 0x50);
+    if (npages > 1) draw_pages();
+    else text_center(&f_hand, 46, W / 2, H - 82, footers[(now / 86400) % (sizeof footers / sizeof *footers)], 0x50);
     if (flash) flip_flash(); else flip();
 }
 
@@ -397,6 +406,8 @@ int main(int argc, char **argv) {
                 light_from_x(e.x);
                 continue;
             }
+            if (hit(prev_page, e.x, e.y)) { press_on(prev_page); continue; }
+            if (hit(next_page, e.x, e.y)) { press_on(next_page); continue; }
             drag = app_at(e.x, e.y);
             for (int i = 0; i < napps; i++)
                 if (hit(apps[i].r, e.x, e.y)) {
@@ -426,6 +437,14 @@ int main(int argc, char **argv) {
         /* The list changed under the finger: show the new one and act on
          * nothing, so a drag does not write the old list back. */
         if (reload_if_changed()) { drag = over = -1; press_forget(); draw_home(0); continue; }
+        if (hit(prev_page, e.x, e.y) || hit(next_page, e.x, e.y)) {
+            page += hit(next_page, e.x, e.y) ? 1 : -1;
+            press_forget();
+            load_page();
+            layout();
+            draw_home(0);
+            continue;
+        }
         /* lifted on another place, well away from where it landed: a move */
         int to = app_at(e.ux, e.uy), from = drag;
         drag = over = -1;
@@ -440,12 +459,8 @@ int main(int argc, char **argv) {
                 continue;
             }
             if (reload_if_changed()) { close(lock); draw_home(0); continue; }
-            app moved = apps[from];
-            if (from < to) memmove(&apps[from], &apps[from + 1], sizeof *apps * (to - from));
-            else memmove(&apps[to + 1], &apps[to], sizeof *apps * (from - to));
-            apps[to] = moved;
+            move_app(from, to);
             layout();
-            save_config();
             apps_changed();
             close(lock);
             draw_home(0);

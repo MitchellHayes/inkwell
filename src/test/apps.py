@@ -143,13 +143,15 @@ put(R + "/etc/own/catalog", (catalog("c2", {"tp": tp_manifest(
     "2", files=[("/usr/local/apps/tp/touchpad", "755", tp2, "touchpad2")], home="Touch|touchpad|/usr/local/apps/tp/touchpad --v2")}) + "\n").encode())
 os.makedirs(R + "/usr/local/apps/tp/runtime/mount")
 put(R + "/etc/own/apps.hidden", b"/bin/other\n/usr/local/apps/tp/touchpad\n")
+put(R + "/etc/own/apps.pages", b"# pages\n1|/bin/other\n2|/usr/local/apps/tp/touchpad\n")
 rc, out = run("update", "tp", "--yes")
 check(os.path.isdir(R + "/usr/local/apps/tp/runtime/mount"), "update preserves runtime-created directories")
 check(rc == 0 and rd("/usr/local/apps/tp/touchpad") == tp2 and not os.path.exists(R + "/usr/local/apps/tp/usb-hid"),
       "update replaces a changed file and deletes a dropped one")
 check(rd("/etc/own/apps").decode() == HOME + "Touch|touchpad|/usr/local/apps/tp/touchpad --v2\n", "update swaps the home line")
-check(rd("/etc/own/apps.hidden").decode().splitlines()[1:] == ["/bin/other", "/usr/local/apps/tp/touchpad --v2"],
+check(rd("/etc/own/apps.hidden").decode().splitlines() == ["/bin/other", "/usr/local/apps/tp/touchpad --v2"],
       "update keeps a hidden app hidden under its new command")
+check(rd("/etc/own/apps.pages").decode() == "# pages\n1|/bin/other\n2|/usr/local/apps/tp/touchpad --v2\n", "and on its page")
 
 # Remove deletes only what it recorded, as it was installed.
 put(R + "/usr/local/apps/tp/notes.txt", b"the owner's")
@@ -302,7 +304,7 @@ check(rc == 0 and os.path.exists(R + "/etc/own/apps") and not os.path.exists(R +
 # remove still finds a file that is still the old version.
 put(R + "/etc/own/apps.hidden", b"/bin/other\n/usr/local/apps/tp/touchpad\n")
 check(run("install", "tp", "--yes")[0] == 0, "install again")
-check(rd("/etc/own/apps.hidden").decode().splitlines()[1:] == ["/bin/other"], "a new install shows, even if the app was hidden before")
+check(rd("/etc/own/apps.hidden").decode().splitlines() == ["/bin/other"], "a new install shows, even if the app was hidden before")
 rec = json.loads(rd("/etc/own/installed/tp"))
 rec["state"] = "installing"
 rec["old_files"] = {"/usr/local/apps/tp/touchpad": [sha(tp)]}
@@ -328,17 +330,13 @@ put(R + "/etc/own/installed/.inkwell-stale", b"unfinished")
 put(R + "/etc/own/catalog", (reviewed + "\n").encode())
 check(run("list", "--plain")[0] == 0, "temporary record names are ignored")
 
-# Home has room for twenty icons; do not silently install an invisible app.
+# Home has room for five pages of twenty icons; do not silently install an invisible app.
 before = rd("/etc/own/apps")
-put(R + "/etc/own/apps", b"".join(("App%d|book|/bin/a%d\n" % (i, i)).encode() for i in range(20)))
+put(R + "/etc/own/apps", b"".join(("App%d|book|/bin/a%d\n" % (i, i)).encode() for i in range(100)))
 rc, out = run("install", "tp", "--yes")
-check(rc == 1 and "home has 20 apps" in out, "a full home refuses another icon")
-put(R + "/etc/own/apps.hidden", b"# comment\n/usr/local/bin/settings\n")
-check(run("install", "tp", "--yes")[0] == 1, "Settings in the hidden list makes no room")
-put(R + "/etc/own/apps.hidden", b"/bin/a3\n")
-rc, out = run("install", "tp", "--yes")
-check("home has 20 apps" not in out, "a hidden app leaves room")
-os.remove(R + "/etc/own/apps.hidden")
+check(rc == 1 and "home has 100 apps" in out, "a full home refuses another icon")
+put(R + "/etc/own/apps", b"".join(("App%d|book|/bin/a%d\n" % (i, i)).encode() for i in range(99)))
+check("home has" not in run("install", "tp", "--yes")[1], "the last place can be used")
 put(R + "/etc/own/apps", before)
 
 # A bind mount may not be detected by ismount; rmdir then returns EBUSY.

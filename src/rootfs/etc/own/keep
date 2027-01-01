@@ -5,6 +5,7 @@
 # Kindle's drive stays where it is.
 /etc/own/name
 /etc/own/apps.hidden
+/etc/own/apps.pages
 /etc/dropbear
 /root
 /usr/local/apps

@@ -36,6 +36,8 @@ OWNER_CATALOGS = "/mnt/us/linux/catalogs"
 INSTALLED = "/etc/own/installed"
 APPS = "/etc/own/apps"
 HIDDEN = "/etc/own/apps.hidden"  # commands of the apps Settings hid from home
+PAGES = "/etc/own/apps.pages"  # page|command, as Settings arranged home
+MAX_HOME = 100  # five pages of 20, MAX_LISTED in homelist.h
 STAGE = "/mnt/us/linux/.apps-stage"
 LOCK = "/run/inkwell-apps.lock"
 DRIVE = "/mnt/us/"
@@ -377,22 +379,22 @@ def home_lines():
     return read(APPS).splitlines()
 
 
-def hidden_commands():
-    """Home never hides Settings, whatever the file says."""
-    return [c for c in read(HIDDEN).splitlines() if c and not c.startswith("#") and c != "/usr/local/bin/settings"]
-
-
-def carry_hidden(old, home):
-    """An update keeps its app hidden, also when the command changed. A new
-    install always shows."""
+def carry_home(old, home):
+    """Home's hidden and pages files name apps by command. An update keeps its
+    app hidden and on its page, also when the command changed. A new install
+    always shows, on the last page."""
     was = old["home"].split("|")[2] if old and old.get("home") else None
     now = home.split("|")[2] if home else None
-    before = hidden_commands()
-    after = [c for c in before if c not in (was, now)]
-    if was in before and now:
-        after.append(now)
-    if after != before:
-        write_atomic(HIDDEN, "\n".join(["# Commands of the apps hidden from home, one per line"] + after) + "\n")
+    for path, key in ((HIDDEN, lambda l: l), (PAGES, lambda l: l.partition("|")[2])):
+        before = read(path).splitlines()
+        after = []
+        for line in before:
+            if line.startswith("#") or key(line) not in (was, now):
+                after.append(line)
+            elif key(line) == was and now:
+                after.append(line[:len(line) - len(was)] + now)
+        if after != before:
+            write_atomic(path, "\n".join(after) + "\n")
 
 
 def recorded(rec):
@@ -429,18 +431,16 @@ def check_collisions(m, plan, old):
     if m["home"]:
         label, _, command = m["home"].split("|")
         count = 0
-        hidden = hidden_commands()
         for line in home_lines():
             if old and line == old.get("home"):
                 continue
             parts = line.split("|")
             if not line.startswith("#") and len(parts) >= 3:
-                count += line.split("|", 2)[2] not in hidden
+                count += 1
                 if parts[0] == label or parts[2] == command:
                     raise Refused("the home screen already has " + line)
-        stays_hidden = old and old.get("home") and old["home"].split("|")[2] in hidden
-        if count >= 20 and not stays_hidden:
-            raise Refused("home has 20 apps; hide one in Settings, Home apps")
+        if count >= MAX_HOME:
+            raise Refused("home has %d apps; make room before installing" % MAX_HOME)
 
 
 def commit(m, plan, old, reviewed, base):
@@ -465,7 +465,7 @@ def commit(m, plan, old, reviewed, base):
             if dest not in new_files:
                 delete_file(dest, digests, old_roots)
         prune(old_roots, recorded(old))
-    carry_hidden(old, m["home"])
+    carry_home(old, m["home"])
     lines = [l for l in home_lines() if not (old and l == old.get("home"))]
     if m["home"]:
         lines.append(m["home"])
