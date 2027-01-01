@@ -21,7 +21,7 @@ static void read_str(const char *path, char *out, int n) {
     if (f) { if (fgets(out, n, f)) out[strcspn(out, "\n")] = 0; fclose(f); }
 }
 
-static rect restart_btn, off_btn, kindle_btn, sleep_btn, passcode_btn, update_btn, apps_btn;
+static rect restart_btn, off_btn, kindle_btn, sleep_btn, passcode_btn, update_btn, apps_btn, home_apps_btn;
 
 static void about_row(int *y, const char *k, const char *v) {
     char fit[120];
@@ -96,7 +96,9 @@ static void draw(void) {
     pill(passcode_btn, passcode_load(hash, sizeof hash) ? "Passcode: on" : "Passcode: off", 0);
     pill(update_btn, "Software update", 0);
     apps_btn = (rect){MARGIN, 516, bw, 90};
+    home_apps_btn = (rect){MARGIN + bw + 40, 516, bw, 90};
     pill(apps_btn, "Apps", 0);
+    pill(home_apps_btn, "Home apps", 0);
 
     text(&f_serif_bold, 52, MARGIN, 630, "Battery", BLACK);
     battery_graph(MARGIN, 704, W - 2 * MARGIN, 150);
@@ -136,7 +138,7 @@ static void draw(void) {
     flip();
 }
 
-/* The update or apps screen. The update screen exits 11 to restart into an
+/* The update, apps or home-apps screen. The update screen exits 11 to restart into an
  * update. */
 static int run_screen(const char *name) {
     char path[64];
@@ -395,6 +397,7 @@ int main(void) {
             else if (hit(passcode_btn, e.x, e.y)) press_on(passcode_btn);
             else if (hit(update_btn, e.x, e.y)) press_on(update_btn);
             else if (hit(apps_btn, e.x, e.y)) press_on(apps_btn);
+            else if (hit(home_apps_btn, e.x, e.y)) press_on(home_apps_btn);
             continue;
         }
         if (e.type != EV_TAP) continue;
@@ -410,6 +413,11 @@ int main(void) {
         }
         if (hit(apps_btn, e.x, e.y)) {
             run_screen("apps");
+            draw();
+            continue;
+        }
+        if (hit(home_apps_btn, e.x, e.y)) {
+            run_screen("home-apps");
             draw();
             continue;
         }

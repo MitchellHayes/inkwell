@@ -92,6 +92,7 @@ Notes|page|/usr/local/bin/notes
 EOF
 { cat "$ROOT/src/rootfs/etc/own/keep"; printf '/opt/mine\n/\n'; } > "$W/old/etc/own/keep"
 echo "Dung's Kindle" > "$W/old/etc/own/name"
+echo /usr/local/bin/clock > "$W/old/etc/own/apps.hidden"
 echo hostkey > "$W/old/etc/dropbear/dropbear_ed25519_host_key"
 echo "my notes" > "$W/old/root/notes.txt"
 echo "my own program" > "$W/old/usr/local/bin/mine"
@@ -253,6 +254,7 @@ carried() { # when, name
     printf '# Label|icon|command, as released\nNotes|page|/usr/local/bin/notes\nVerso|book|sh /mnt/us/verso/verso.sh inkwell\nLibrary|book|/usr/local/bin/books\nBig Books|book|/usr/local/bin/books --big\nMine|gear|/usr/local/bin/mine --big\nClock|calendar|/usr/local/bin/clock\nMaps|globe|/usr/local/bin/maps\n' > "$W/apps.want"
     cmp -s "$W/new/etc/own/apps" "$W/apps.want" || fail "$1: the apps are $(cat "$W/new/etc/own/apps")"
     [ "$(cat "$W/new/etc/own/name")" = "$2" ] || fail "$1: the name was not kept"
+    [ "$(cat "$W/new/etc/own/apps.hidden")" = /usr/local/bin/clock ] || fail "$1: the hidden apps were not kept"
     [ "$(cat "$W/new/etc/dropbear/dropbear_ed25519_host_key")" = hostkey ] || fail "$1: the SSH host key was not kept"
     [ "$(cat "$W/new/root/notes.txt")" = "my notes" ] || fail "$1: /root was not kept"
     [ "$(cat "$W/new/usr/local/bin/mine")" = "my own program" ] || fail "$1: the owner's app was not kept"

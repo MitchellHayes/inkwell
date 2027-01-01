@@ -2,7 +2,8 @@
  * read from /etc/own/apps and laid out inside the grid without overlapping,
  * and the list written back after a drag in its new order, with comments
  * and the apps past MAX_APPS kept. A list that inkwell-apps replaces while
- * home runs is read again; the list home writes itself is not. Usage: homeapps <scratch dir> */
+ * home runs is read again; the list home writes itself is not. Hidden apps
+ * leave the grid and keep their places in the file. Usage: homeapps <scratch dir> */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
@@ -147,6 +148,33 @@ int main(int argc, char **argv) {
     save_config();
     apps_changed();
     check(!reload_if_changed(), "home's own write is not read again");
+
+    /* Hidden apps leave the grid, free their places, and keep their lines. */
+    snprintf(p, sizeof p, "%s/own/apps.hidden", dir);
+    write_apps(MAX_APPS + 2);
+    hidden_load();
+    check(!nhidden, "no file hides nothing");
+    check(!hidden_set("/bin/a1", 1) && !hidden_set("/bin/a3", 1) && !hidden_set("/bin/a3", 1), "two apps are hidden");
+    check(hidden_set(SETTINGS_CMD, 1) < 0, "Settings cannot be hidden");
+    check(reload_if_changed() && !reload_if_changed(), "a changed hidden list is read once");
+    check(nhidden == 2 && napps == MAX_APPS, "hiding makes room for the apps past the last place");
+    check(!strcmp(apps[1].label, "A2") && !strcmp(apps[2].label, "A4") && !strcmp(apps[MAX_APPS - 1].label, "A21"), "the others close up in order");
+    grid_fits();
+    app swap = apps[0];
+    apps[0] = apps[1];
+    apps[1] = swap;
+    save_config();
+    check(!hidden_set("/bin/a1", 0) && !hidden_set("/bin/a3", 0), "both are shown again");
+    napps = 0;
+    load_config();
+    check(!strcmp(apps[0].label, "A2") && !strcmp(apps[1].label, "A1") && !strcmp(apps[2].label, "A0") && !strcmp(apps[3].label, "A3") &&
+              !strcmp(apps[4].label, "A4") && napps == MAX_APPS,
+          "a drag moved the apps on home and left the hidden ones in their places");
+    f = fopen(p, "w");
+    fprintf(f, "# a comment\n\n%s\n/bin/gone\n/bin/a5\n/bin/a5\n", SETTINGS_CMD);
+    fclose(f);
+    hidden_load();
+    check(nhidden == 2 && hidden_find(SETTINGS_CMD) < 0 && hidden_find("/bin/a5") == 1, "Settings, blanks and repeats in the file are ignored");
 
     printf("PASS home apps: %u checks\n", checks);
     return 0;

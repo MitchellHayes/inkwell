@@ -4,6 +4,7 @@
 # screen's apps carry over by themselves, and everything in linux/ on the
 # Kindle's drive stays where it is.
 /etc/own/name
+/etc/own/apps.hidden
 /etc/dropbear
 /root
 /usr/local/apps

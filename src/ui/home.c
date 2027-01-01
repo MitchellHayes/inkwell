@@ -4,10 +4,12 @@
  * 10, 11 or 12 (Settings does) asks own-init for the stock Kindle UI, a
  * reboot or power off, so home exits with that code. Dragging an app onto
  * another place moves it there, and the order is saved to /etc/own/apps.
- * When the file changes (inkwell-apps installs or removes an app), home
+ * An app hidden in Settings is left out (homelist.h).
+ * When the list changes (inkwell-apps installs or removes an app), home
  * reads it again at the next minute, wake, tap, or app exit.
  * A tap on the clock flashes the screen clean. */
 #include "ui.h"
+#include "homelist.h"
 #include <signal.h>
 #include <time.h>
 #include <arpa/inet.h>
@@ -18,9 +20,6 @@
 #include <sys/wait.h>
 
 
-/* Four columns of five rows: more makes the labels touch. */
-#define MAX_APPS 20
-typedef struct { char label[32], icon[16], cmd[200]; rect r; } app;
 static app apps[MAX_APPS];
 static int napps;
 static char device_name[64] = "Inkwell";
@@ -51,46 +50,40 @@ static int ip_of(const char *ifname, char *out) {
     return ok;
 }
 
-static int is_app_line(const char *line) {
-    const char *a = strchr(line, '|');
-    return line[0] != '#' && a && strchr(a + 1, '|');
-}
-
 static void load_config(void) {
     char line[300];
     read_str("/etc/own/name", device_name, sizeof device_name);
     if (!device_name[0]) strcpy(device_name, "Inkwell");
-    FILE *f = fopen("/etc/own/apps", "r");
-    while (f && fgets(line, sizeof line, f) && napps < MAX_APPS) {
+    hidden_load();
+    FILE *f = fopen(APPS_FILE, "r");
+    while (f && napps < MAX_APPS && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\n")] = 0;
-        if (!is_app_line(line)) continue;
-        char *a = strchr(line, '|'), *b = strchr(a + 1, '|');
-        *a = *b = 0;
-        app *p = &apps[napps++];
-        snprintf(p->label, sizeof p->label, "%s", line);
-        snprintf(p->icon, sizeof p->icon, "%s", a + 1);
-        snprintf(p->cmd, sizeof p->cmd, "%s", b + 1);
+        if (app_parse(line, &apps[napps]) && hidden_find(apps[napps].cmd) < 0) napps++;
     }
     if (f) fclose(f);
 }
 
-/* Writes the apps back in their current order, keeping the comment lines,
- * and the apps past MAX_APPS, which are not shown, after them. */
+/* Writes the apps back in their current order, after the comment lines. A
+ * hidden app and the ones past MAX_APPS, which are not shown, keep their
+ * places in the file. */
 static void save_config(void) {
     char line[300];
     int seen = 0;
-    FILE *in = fopen("/etc/own/apps", "r"), *out = fopen("/etc/own/apps.new", "w");
+    app a;
+    FILE *in = fopen(APPS_FILE, "r"), *out = in ? fopen(APPS_FILE ".new", "w") : 0;
     if (!out) { if (in) fclose(in); return; }
-    while (in && fgets(line, sizeof line, in)) if (line[0] == '#') fputs(line, out);
-    for (int i = 0; i < napps; i++) fprintf(out, "%s|%s|%s\n", apps[i].label, apps[i].icon, apps[i].cmd);
-    if (in) rewind(in);
-    while (in && fgets(line, sizeof line, in)) {
+    while (fgets(line, sizeof line, in)) if (line[0] == '#') fputs(line, out);
+    rewind(in);
+    while (fgets(line, sizeof line, in)) {
         line[strcspn(line, "\n")] = 0;
-        if (is_app_line(line) && ++seen > MAX_APPS) fprintf(out, "%s\n", line);
+        if (!app_parse(line, &a)) continue;
+        if (hidden_find(a.cmd) >= 0 || seen >= napps) { fprintf(out, "%s\n", line); continue; }
+        fprintf(out, "%s|%s|%s\n", apps[seen].label, apps[seen].icon, apps[seen].cmd);
+        seen++;
     }
-    if (in) fclose(in);
+    fclose(in);
     fclose(out);
-    rename("/etc/own/apps.new", "/etc/own/apps");
+    rename(APPS_FILE ".new", APPS_FILE);
 }
 
 /* ---- layout ------------------------------------------------------------------- */
@@ -122,20 +115,25 @@ static void layout(void) {
     slider_r = (rect){MARGIN, SLIDER_Y - 20, W - 2 * MARGIN, SLIDER_H + 40};
 }
 
-/* The apps file as home last read or wrote it. inkwell-apps replaces the
- * file while home runs, so a changed stamp means the list on screen is old. */
-static struct stat apps_seen;
+/* The apps and hidden files as home last read or wrote them. inkwell-apps
+ * and Settings replace them while home runs, so a changed stamp means the
+ * list on screen is old. */
+static struct stat apps_seen, hidden_seen;
 
-static int apps_changed(void) {
+static int file_changed(const char *path, struct stat *seen) {
     struct stat s = {0};
-    stat("/etc/own/apps", &s);
-    int changed = s.st_ino != apps_seen.st_ino || s.st_size != apps_seen.st_size ||
-                  s.st_mtim.tv_sec != apps_seen.st_mtim.tv_sec || s.st_mtim.tv_nsec != apps_seen.st_mtim.tv_nsec;
-    apps_seen = s;
+    stat(path, &s);
+    int changed = s.st_ino != seen->st_ino || s.st_size != seen->st_size ||
+                  s.st_mtim.tv_sec != seen->st_mtim.tv_sec || s.st_mtim.tv_nsec != seen->st_mtim.tv_nsec;
+    *seen = s;
     return changed;
 }
+static int apps_changed(void) {
+    int listed = file_changed(APPS_FILE, &apps_seen);
+    return file_changed(HIDDEN_FILE, &hidden_seen) || listed;
+}
 
-/* Reads the list again if the file changed. Returns 1 when it did. */
+/* Reads the list again if a file changed. Returns 1 when it did. */
 static int reload_if_changed(void) {
     if (!apps_changed()) return 0;
     napps = 0;
@@ -435,7 +433,7 @@ int main(int argc, char **argv) {
             press_forget();
             /* Serialize a reorder with the catalog's transaction. Recheck
              * the list after locking, since an install may just have ended. */
-            int lock = open("/run/inkwell-apps.lock", O_CREAT | O_WRONLY, 0600);
+            int lock = open(APPS_LOCK, O_CREAT | O_WRONLY, 0600);
             if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB)) {
                 if (lock >= 0) close(lock);
                 draw_home(0);
